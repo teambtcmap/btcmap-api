@@ -197,6 +197,7 @@ async fn main() -> Result<()> {
                             .service(rest::v4::places::get)
                             .service(rest::v4::places::search)
                             .service(rest::v4::places::get_by_id)
+                            .service(rest::v4::places::get_by_id_og)
                             .service(rest::v4::places::get_by_id_comments)
                             .service(rest::v4::places::get_by_id_areas)
                             .service(rest::v4::place_images::put_order)
@@ -211,6 +212,7 @@ async fn main() -> Result<()> {
                         scope("events")
                             .service(rest::v4::events::get)
                             .service(rest::v4::events::get_by_id)
+                            .service(rest::v4::events::get_by_id_og)
                             .service(rest::v4::events::post)
                             .service(rest::v4::events::put_status)
                             .service(rest::v4::events::patch)
@@ -278,7 +280,6 @@ async fn main() -> Result<()> {
                     .service(scope("communities").service(rest::v4::communities::get_top))
                     .service(scope("countries").service(rest::v4::countries::get_top))
                     .service(scope("activity").service(rest::v4::activity::get))
-                    .service(scope("opengraph").service(rest::v4::opengraph::osm_element_get))
                     .service(
                         scope("users")
                             .service(rest::v4::users::get)
@@ -313,6 +314,15 @@ fn init_env() {
     if env::var("RUST_LOG").is_err() {
         unsafe {
             env::set_var("RUST_LOG", "info");
+        }
+    }
+
+    // MapLibre renders through EGL. Pick the headless path unless the
+    // deployment explicitly configured one, so the server also starts on hosts
+    // without a display. Must be set before the first render.
+    if env::var_os("EGL_PLATFORM").is_none() {
+        unsafe {
+            env::set_var("EGL_PLATFORM", "surfaceless");
         }
     }
 

@@ -246,32 +246,6 @@ pub async fn query_bitcoin_merchants() -> Result<QueryBitcoinMerchantsRes> {
     })
 }
 
-/// Fetch a single OSM element by type and id, including its centre coordinate.
-///
-/// Uses Overpass so that ways and relations resolve to a centre without extra
-/// requests. Returns `None` when the element doesn't exist.
-pub async fn get_element(osm_type: &str, osm_id: i64) -> Result<Option<OverpassElement>> {
-    // `bb` (not `center`): `coord()` derives the centre from `bounds`, and the
-    // response has no field to hold Overpass' `center` object.
-    let query = format!("[out:json][timeout:10];\n{osm_type}({osm_id});\nout ids bb;");
-    // The `[timeout:10]` above bounds query execution, not queueing at the
-    // public instance, which alone can take tens of seconds.
-    let response = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()?
-        .post(API_URL)
-        .header(USER_AGENT, USER_AGENT_VALUE)
-        .body(query)
-        .send()
-        .await?;
-    info!(http_status_code = ?response.status(), "got overpass element response");
-    if !response.status().is_success() {
-        Err(format!("unexpected overpass status: {}", response.status()))?;
-    }
-    let response = response.json::<Response>().await?;
-    Ok(response.elements.into_iter().next())
-}
-
 #[cfg(test)]
 mod test {
     use super::Bounds;
@@ -332,10 +306,9 @@ mod test {
     }
 
     #[test]
-    fn get_element_response_shape_has_bounds() {
-        // `get_element` asks Overpass for `out ids bb`, which returns `bounds`
-        // for ways and relations. Parsing the real shape keeps the query and
-        // `coord()` in sync.
+    fn bounds_parse_to_centre() {
+        // Overpass returns `bounds` for ways and relations, and `coord()` derives
+        // the centre from it.
         let element: OverpassElement = serde_json::from_str(
             r#"{
                 "type": "way",

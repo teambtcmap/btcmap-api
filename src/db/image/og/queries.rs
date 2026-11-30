@@ -3,35 +3,36 @@ use super::schema::OgImage;
 use crate::Result;
 use deadpool_sqlite::Pool;
 
-pub async fn insert(
-    element_id: i64,
-    version: i64,
+pub async fn upsert(
+    id: String,
     image_data: Vec<u8>,
     width: i64,
     height: i64,
-    size_bytes: i64,
+    format: String,
+    size: i64,
     pool: &Pool,
 ) -> Result<OgImage> {
     pool.get()
         .await?
         .interact(move |conn| {
-            blocking_queries::insert(
-                element_id, version, image_data, width, height, size_bytes, conn,
-            )
+            blocking_queries::upsert(&id, image_data, width, height, &format, size, conn)
         })
         .await?
 }
 
-pub async fn select_by_element_id(element_id: i64, pool: &Pool) -> Result<Option<OgImage>> {
+pub async fn select_by_id(id: &str, pool: &Pool) -> Result<Option<OgImage>> {
+    let id = id.to_owned();
     pool.get()
         .await?
-        .interact(move |conn| blocking_queries::select_by_element_id(element_id, conn))
+        .interact(move |conn| blocking_queries::select_by_id(&id, conn))
         .await?
 }
 
-pub async fn delete(element_id: i64, pool: &Pool) -> Result<usize> {
+#[allow(dead_code)]
+pub async fn delete(id: &str, pool: &Pool) -> Result<usize> {
+    let id = id.to_owned();
     pool.get()
         .await?
-        .interact(move |conn| blocking_queries::delete(element_id, conn))
+        .interact(move |conn| blocking_queries::delete(&id, conn))
         .await?
 }

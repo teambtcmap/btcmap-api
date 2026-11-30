@@ -1,4 +1,5 @@
 use crate::db;
+use crate::db::image::ImagePool;
 use crate::db::main::event::schema::Event;
 use crate::db::main::event::schema::Status;
 use crate::db::main::user::schema::Role;
@@ -19,6 +20,7 @@ use actix_web::web::Data;
 use actix_web::web::Json;
 use actix_web::web::Path;
 use actix_web::web::Query;
+use actix_web::HttpResponse;
 use geo::Contains;
 use geo::LineString;
 use geo::MultiPolygon;
@@ -329,6 +331,28 @@ pub async fn get_by_id(
         return Err(RestApiError::not_found());
     }
     Ok(Json(attach_author(event, &pool).await?))
+}
+
+#[get("{id}/og")]
+pub async fn get_by_id_og(
+    id: Path<i64>,
+    pool: Data<MainPool>,
+    image_pool: Data<ImagePool>,
+) -> Result<HttpResponse, RestApiError> {
+    let event = db::main::event::queries::select_by_id(id.into_inner(), &pool)
+        .await
+        .map_err(|e| match e {
+            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
+            _ => RestApiError::database(),
+        })?;
+    crate::og::respond(
+        format!("event:{}", event.id),
+        event.lat,
+        event.lon,
+        &image_pool,
+    )
+    .await
+    .map_err(|_| RestApiError::database())
 }
 
 #[get("{id}/events")]
@@ -2952,6 +2976,100 @@ mod test {
         let stored = db::main::event::queries::select_by_id(event.id, &pool).await?;
         assert_eq!(7.97, stored.lat);
         assert_eq!(98.33, stored.lon);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_by_id_og_serves_cached_image() -> Result<()> {
+        let pool = pool();
+        let image_pool = crate::db::image::test::pool();
+        let event = db::main::event::queries::insert(
+            Some(1),
+            1.23,
+            4.56,
+            "name".to_string(),
+            "https://example.com".to_string(),
+            datetime!(2099-01-01 0:00 UTC),
+            None,
+            &pool,
+        )
+        .await?;
+        let image_data = vec![0xff, 0xd8, 0xff];
+        db::image::og::queries::upsert(
+            format!("event:{}", event.id),
+            image_data.clone(),
+            600,
+            315,
+            "jpeg".into(),
+            image_data.len() as i64,
+            &image_pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .app_data(Data::new(image_pool))
+                .service(super::get_by_id_og),
+        )
+        .await;
+        let req = TestRequest::get().uri("/1/og").to_request();
+        let res = test::call_service(&app, req).await;
+
+        assert_eq!(StatusCode::OK, res.status());
+        assert_eq!(
+            "image/jpeg",
+            res.headers().get(header::CONTENT_TYPE).unwrap()
+        );
+        assert_eq!(image_data, test::read_body(res).await);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_by_id_og_serves_any_status() -> Result<()> {
+        let pool = pool();
+        let image_pool = crate::db::image::test::pool();
+        let event = db::main::event::queries::insert_with_status(
+            None,
+            1.0,
+            2.0,
+            "pending".to_string(),
+            "website".to_string(),
+            datetime!(2999-01-01 0:00 UTC),
+            None,
+            crate::db::main::event::schema::Status::Pending,
+            None,
+            None,
+            None,
+            &pool,
+        )
+        .await?;
+        let image_data = vec![0xff, 0xd8, 0xff];
+        db::image::og::queries::upsert(
+            format!("event:{}", event.id),
+            image_data.clone(),
+            600,
+            315,
+            "jpeg".into(),
+            image_data.len() as i64,
+            &image_pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .app_data(Data::new(image_pool))
+                .service(super::get_by_id_og),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri(&format!("/{}/og", event.id))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+
+        assert_eq!(StatusCode::OK, res.status());
+        assert_eq!(image_data, test::read_body(res).await);
         Ok(())
     }
 }

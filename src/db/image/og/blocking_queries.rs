@@ -4,42 +4,48 @@ use rusqlite::{params, Connection};
 use schema::Columns::*;
 use schema::TABLE_NAME as TABLE;
 
-pub fn insert(
-    element_id: i64,
-    version: i64,
+pub fn upsert(
+    id: &str,
     image_data: Vec<u8>,
     width: i64,
     height: i64,
-    size_bytes: i64,
+    format: &str,
+    size: i64,
     conn: &Connection,
 ) -> Result<OgImage> {
     let sql = format!(
         r#"
-            INSERT INTO {TABLE} ({ElementId}, {Version}, {ImageData}, {Width}, {Height}, {SizeBytes})
+            INSERT INTO {TABLE} ({Id}, {ImageData}, {Width}, {Height}, {Format}, {Size})
             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT({Id}) DO UPDATE SET
+                {ImageData} = excluded.{ImageData},
+                {Width} = excluded.{Width},
+                {Height} = excluded.{Height},
+                {Format} = excluded.{Format},
+                {Size} = excluded.{Size}
             RETURNING {projection}
         "#,
         projection = OgImage::projection(),
     );
     conn.query_row(
         &sql,
-        params![element_id, version, image_data, width, height, size_bytes],
+        params![id, image_data, width, height, format, size],
         OgImage::mapper(),
     )
     .map_err(Into::into)
 }
 
-pub fn select_by_element_id(element_id: i64, conn: &Connection) -> Result<Option<OgImage>> {
+pub fn select_by_id(id: &str, conn: &Connection) -> Result<Option<OgImage>> {
     match conn
         .prepare(&format!(
             r#"
                 SELECT {projection}
                 FROM {TABLE}
-                WHERE {ElementId} = ?1
+                WHERE {Id} = ?1
             "#,
             projection = OgImage::projection(),
         ))?
-        .query_row(params![element_id], OgImage::mapper())
+        .query_row(params![id], OgImage::mapper())
     {
         Ok(og_image) => Ok(Some(og_image)),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -47,15 +53,15 @@ pub fn select_by_element_id(element_id: i64, conn: &Connection) -> Result<Option
     }
 }
 
-pub fn delete(element_id: i64, conn: &Connection) -> Result<usize> {
+pub fn delete(id: &str, conn: &Connection) -> Result<usize> {
     conn.execute(
         &format!(
             r#"
                 DELETE FROM {TABLE}
-                WHERE {ElementId} = ?1
+                WHERE {Id} = ?1
             "#
         ),
-        params![element_id],
+        params![id],
     )
     .map_err(Into::into)
 }
@@ -66,59 +72,52 @@ mod test {
     use crate::Result;
 
     #[test]
-    fn insert() -> Result<()> {
+    fn upsert_inserts() -> Result<()> {
         let conn = conn();
-        let element_id = 1;
-        let version = 1;
+        let id = "place:1";
         let image_data = vec![1, 2, 3, 4, 5];
-        let width = 600;
-        let height = 315;
-        let size_bytes = image_data.len() as i64;
 
-        let _inserted = super::insert(
-            element_id,
-            version,
-            image_data.clone(),
-            width,
-            height,
-            size_bytes,
-            &conn,
-        )?;
-        let selected = super::select_by_element_id(element_id, &conn)?;
+        let inserted = super::upsert(id, image_data.clone(), 600, 315, "jpeg", 5, &conn)?;
+        let selected = super::select_by_id(id, &conn)?;
 
         assert!(selected.is_some());
         let selected = selected.unwrap();
-        assert_eq!(selected.element_id, element_id);
-        assert_eq!(selected.version, version);
+        assert_eq!(selected.id, id);
         assert_eq!(selected.image_data, image_data);
-        assert_eq!(selected.width, width);
-        assert_eq!(selected.height, height);
-        assert_eq!(selected.size_bytes, size_bytes);
+        assert_eq!(selected.width, 600);
+        assert_eq!(selected.height, 315);
+        assert_eq!(selected.format, "jpeg");
+        assert_eq!(selected.size, 5);
         assert!(selected.created_at > time::OffsetDateTime::UNIX_EPOCH);
+        assert_eq!(selected.created_at, inserted.created_at);
 
         Ok(())
     }
 
     #[test]
-    fn select_by_element_id_exists() -> Result<()> {
+    fn upsert_replaces_existing_row() -> Result<()> {
         let conn = conn();
-        let element_id = 1;
-        let version = 1;
-        let image_data = vec![1, 2, 3];
+        let id = "place:1";
 
-        super::insert(element_id, version, image_data, 600, 315, 3, &conn)?;
-        let res = super::select_by_element_id(element_id, &conn)?;
+        super::upsert(id, vec![1, 2, 3], 600, 315, "jpeg", 3, &conn)?;
+        let updated = super::upsert(id, vec![4, 5], 300, 200, "png", 2, &conn)?;
+        let selected = super::select_by_id(id, &conn)?.unwrap();
 
-        assert!(res.is_some());
-        assert_eq!(res.unwrap().element_id, element_id);
+        assert_eq!(selected.image_data, vec![4, 5]);
+        assert_eq!(selected.width, 300);
+        assert_eq!(selected.height, 200);
+        assert_eq!(selected.format, "png");
+        assert_eq!(selected.size, 2);
+        // Re-rendering keeps the original creation timestamp.
+        assert_eq!(selected.created_at, updated.created_at);
 
         Ok(())
     }
 
     #[test]
-    fn select_by_element_id_not_exists() -> Result<()> {
+    fn select_by_id_not_exists() -> Result<()> {
         let conn = conn();
-        let res = super::select_by_element_id(9999i64, &conn)?;
+        let res = super::select_by_id("place:9999", &conn)?;
 
         assert!(res.is_none());
 
@@ -128,17 +127,13 @@ mod test {
     #[test]
     fn delete() -> Result<()> {
         let conn = conn();
-        let element_id = 1i64;
-        let version = 1i64;
-        let image_data = vec![1, 2, 3];
+        let id = "place:1";
 
-        super::insert(element_id, version, image_data, 600, 315, 3, &conn)?;
-        let before_delete = super::select_by_element_id(element_id, &conn)?;
-        assert!(before_delete.is_some());
+        super::upsert(id, vec![1, 2, 3], 600, 315, "jpeg", 3, &conn)?;
+        assert!(super::select_by_id(id, &conn)?.is_some());
 
-        super::delete(element_id, &conn)?;
-        let after_delete = super::select_by_element_id(element_id, &conn)?;
-        assert!(after_delete.is_none());
+        super::delete(id, &conn)?;
+        assert!(super::select_by_id(id, &conn)?.is_none());
 
         Ok(())
     }

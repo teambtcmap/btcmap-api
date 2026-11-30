@@ -6,24 +6,24 @@ pub const TABLE_NAME: &str = "og";
 #[derive(strum::AsRefStr, strum::Display)]
 #[strum(serialize_all = "snake_case")]
 pub enum Columns {
-    ElementId,
-    Version,
+    Id,
     ImageData,
     Width,
     Height,
-    SizeBytes,
+    Format,
+    Size,
     CreatedAt,
 }
 
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct OgImage {
-    pub element_id: i64,
-    pub version: i64,
+    pub id: String,
     pub image_data: Vec<u8>,
     pub width: i64,
     pub height: i64,
-    pub size_bytes: i64,
+    pub format: String,
+    pub size: i64,
     pub created_at: time::OffsetDateTime,
 }
 
@@ -32,12 +32,12 @@ impl OgImage {
         static PROJECTION: OnceLock<String> = OnceLock::new();
         PROJECTION.get_or_init(|| {
             [
-                Columns::ElementId,
-                Columns::Version,
+                Columns::Id,
                 Columns::ImageData,
                 Columns::Width,
                 Columns::Height,
-                Columns::SizeBytes,
+                Columns::Format,
+                Columns::Size,
                 Columns::CreatedAt,
             ]
             .iter()
@@ -50,12 +50,12 @@ impl OgImage {
     pub const fn mapper() -> fn(&Row) -> rusqlite::Result<Self> {
         |row| {
             Ok(Self {
-                element_id: row.get(Columns::ElementId.as_ref())?,
-                version: row.get(Columns::Version.as_ref())?,
+                id: row.get(Columns::Id.as_ref())?,
                 image_data: row.get(Columns::ImageData.as_ref())?,
                 width: row.get(Columns::Width.as_ref())?,
                 height: row.get(Columns::Height.as_ref())?,
-                size_bytes: row.get(Columns::SizeBytes.as_ref())?,
+                format: row.get(Columns::Format.as_ref())?,
+                size: row.get(Columns::Size.as_ref())?,
                 created_at: row.get(Columns::CreatedAt.as_ref())?,
             })
         }

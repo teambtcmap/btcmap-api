@@ -8,6 +8,7 @@ This document describes the endpoints for interacting with places in REST API v4
 - [Search](#search)
 - [Fetch Place](#fetch-place)
 - [Fetch Place Comments](#fetch-place-comments)
+- [Fetch Place OpenGraph Image](#fetch-place-opengraph-image)
 - [Place Images](place-images.md)
 - [Get Saved Places](#get-saved-places)
 - [Set Saved Places](#set-saved-places)
@@ -299,6 +300,24 @@ curl GET https://api.btcmap.org/v4/places/22923/comments
   }
 ]
 ```
+
+### Fetch Place OpenGraph Image
+
+Renders a 600×315 JPEG OpenGraph image centred on the place. It supports both BTC Map numerical IDs and OSM IDs (`element_type:id`).
+
+```bash
+curl https://api.btcmap.org/v4/places/{id}/og -o card.jpg
+```
+
+#### Examples
+
+##### Get an OpenGraph Image for a Place
+
+```bash
+curl https://api.btcmap.org/v4/places/22923/og -o card.jpg
+```
+
+Images are cached, so repeated requests are cheap and keep returning the same image. Maps are rendered from [OpenFreeMap](https://openfreemap.org) vector tiles.
 
 ### Fetch Place Areas
 

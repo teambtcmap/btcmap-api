@@ -9,6 +9,7 @@ which matches them by name alongside areas and places.
 
 - [Get Batch](#get-list)
 - [Get by ID](#get-by-id)
+- [Get OpenGraph Image](#get-opengraph-image)
 - [Get Events by Area](#get-events-by-area)
 - [Submit Event](#submit-event)
 - [Edit Event](#edit-event)
@@ -203,6 +204,30 @@ curl --request GET https://api.btcmap.org/v4/events/3 | jq
   "starts_at": "2025-08-07T19:00:00+07:00"
 }
 ```
+
+### Get OpenGraph Image
+
+Renders a 600×315 JPEG OpenGraph image centred on the event's coordinates, regardless of its review status.
+
+```bash
+curl --request GET https://api.btcmap.org/v4/events/{id}/og -o event.jpg
+```
+
+#### Path Parameters
+
+| Parameter | Type | Example | Default | Description |
+|-----------|------|---------|---------|-------------|
+| `id` | Integer | `3` | - | **Required**. |
+
+#### Examples
+
+##### Get an OpenGraph Image for an Event
+
+```bash
+curl --request GET https://api.btcmap.org/v4/events/3/og -o event.jpg
+```
+
+Images are cached, so repeated requests are cheap and keep returning the same image. Maps are rendered from [OpenFreeMap](https://openfreemap.org) vector tiles.
 
 ### Get Events by Area
 

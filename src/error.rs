@@ -19,6 +19,7 @@ pub enum Error {
     Matrix(String),
     Image(image::error::ImageError),
     Electrum(electrum_client::Error),
+    Rustaticmap(rustaticmap::Error),
 }
 
 impl Error {
@@ -56,6 +57,7 @@ impl Display for Error {
             Error::Matrix(err) => write!(f, "{}", err),
             Error::Image(err) => err.fmt(f),
             Error::Electrum(err) => err.fmt(f),
+            Error::Rustaticmap(err) => err.fmt(f),
         }
     }
 }
@@ -163,5 +165,11 @@ impl From<image::error::ImageError> for Error {
 impl From<electrum_client::Error> for Error {
     fn from(error: electrum_client::Error) -> Self {
         Error::Electrum(error)
+    }
+}
+
+impl From<rustaticmap::Error> for Error {
+    fn from(error: rustaticmap::Error) -> Self {
+        Error::Rustaticmap(error)
     }
 }

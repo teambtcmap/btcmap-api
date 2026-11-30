@@ -1,4 +1,5 @@
 use crate::db;
+use crate::db::image::ImagePool;
 use crate::db::main::element::schema::Element;
 use crate::db::main::element_comment::schema::ElementComment;
 use crate::db::main::element_event::queries::ElementEventWithUser;
@@ -16,6 +17,7 @@ use actix_web::web::Data;
 use actix_web::web::Json;
 use actix_web::web::Path;
 use actix_web::web::Query;
+use actix_web::HttpResponse;
 use geojson::JsonObject;
 use serde::Deserialize;
 use serde::Serialize;
@@ -371,6 +373,23 @@ pub async fn get_by_id(
             Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
             _ => RestApiError::database(),
         })
+}
+
+#[get("{id}/og")]
+pub async fn get_by_id_og(
+    id: Path<String>,
+    pool: Data<MainPool>,
+    image_pool: Data<ImagePool>,
+) -> Result<HttpResponse, RestApiError> {
+    let element = db::main::element::queries::select_by_id_or_osm_id(id.into_inner(), &pool)
+        .await
+        .map_err(|e| match e {
+            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
+            _ => RestApiError::database(),
+        })?;
+    crate::og::element::respond(&element, &image_pool)
+        .await
+        .map_err(|_| RestApiError::database())
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -793,6 +812,60 @@ mod test {
         let res: Vec<JsonObject> = test::call_and_read_body_json(&app, req).await;
         assert_eq!(1, res.len());
         assert_eq!(area.id, res[0]["id"].as_i64().unwrap());
+        Ok(())
+    }
+
+    #[test]
+    async fn get_by_id_og_serves_cached_image() -> Result<()> {
+        let pool = pool();
+        let image_pool = crate::db::image::test::pool();
+        let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
+        let image_data = vec![0xff, 0xd8, 0xff];
+        db::image::og::queries::upsert(
+            format!("place:{}", element.id),
+            image_data.clone(),
+            600,
+            315,
+            "jpeg".into(),
+            image_data.len() as i64,
+            &image_pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .app_data(Data::new(image_pool))
+                .service(super::get_by_id_og),
+        )
+        .await;
+        let req = TestRequest::get().uri("/1/og").to_request();
+        let res = test::call_service(&app, req).await;
+
+        assert_eq!(actix_web::http::StatusCode::OK, res.status());
+        assert_eq!(
+            "image/jpeg",
+            res.headers()
+                .get(actix_web::http::header::CONTENT_TYPE)
+                .unwrap()
+        );
+        assert_eq!(image_data, test::read_body(res).await);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_by_id_og_missing_place_is_not_found() -> Result<()> {
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool()))
+                .app_data(Data::new(crate::db::image::test::pool()))
+                .service(super::get_by_id_og),
+        )
+        .await;
+        let req = TestRequest::get().uri("/999/og").to_request();
+        let res = test::call_service(&app, req).await;
+
+        assert_eq!(actix_web::http::StatusCode::NOT_FOUND, res.status());
         Ok(())
     }
 }
