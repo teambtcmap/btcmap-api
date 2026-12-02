@@ -444,6 +444,19 @@ async fn process_revoked_submission(
     // comment duplicated on every retry would be worse than a missing one.
     mark_revocation_processed(submission.id, pool).await?;
 
+    // Only the reopen branch leaves work for a human, so it is the only one the
+    // import room needs to hear about: a reopened ticket means the place is
+    // already on the map and now has to be removed. A cancelled submission needs
+    // nobody to act on it, and the room saw it when the ticket was created.
+    if action == RevocationAction::Reopen {
+        let message = format!(
+            "Reopened Gitea issue to remove revoked place {} {}",
+            submission.name, issue.html_url
+        );
+        let matrix_client = matrix::try_client(pool);
+        service::matrix::send_message(&matrix_client, ROOM_PLACE_IMPORT, &message);
+    }
+
     if action == RevocationAction::Close {
         if let Err(e) = service::gitea::add_issue_comment(
             ticket_url,
