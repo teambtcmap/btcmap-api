@@ -18,6 +18,7 @@ pub enum Columns {
     LndReadonlyMacaroon,
     PpqKey,
     CorsOrigins,
+    NostrBotNsec,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -38,6 +39,7 @@ pub struct Conf {
     pub lnd_readonly_macaroon: String,
     pub ppq_key: String,
     pub cors_origins: Vec<String>,
+    pub nostr_bot_nsec: String,
 }
 
 impl Conf {
@@ -54,6 +56,7 @@ impl Conf {
                 Columns::LndReadonlyMacaroon,
                 Columns::PpqKey,
                 Columns::CorsOrigins,
+                Columns::NostrBotNsec,
             ]
             .iter()
             .map(AsRef::as_ref)
@@ -93,6 +96,7 @@ impl Conf {
                 lnd_readonly_macaroon: row.get(Columns::LndReadonlyMacaroon.as_ref())?,
                 ppq_key: row.get(Columns::PpqKey.as_ref())?,
                 cors_origins,
+                nostr_bot_nsec: row.get(Columns::NostrBotNsec.as_ref())?,
             })
         }
     }

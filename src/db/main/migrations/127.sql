@@ -1,0 +1,1 @@
+ALTER TABLE conf ADD COLUMN nostr_bot_nsec TEXT NOT NULL DEFAULT '';

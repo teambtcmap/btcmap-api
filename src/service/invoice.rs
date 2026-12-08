@@ -256,6 +256,7 @@ pub async fn on_invoice_paid(
             days,
         );
         matrix::send_message(matrix_client, ROOM_PLACE_BOOSTS, &message);
+        service::nostr_bot::post_boost(&element, pool).await;
     }
 
     Ok(())

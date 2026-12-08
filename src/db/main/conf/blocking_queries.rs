@@ -27,6 +27,7 @@ mod test {
         assert_eq!(conf.paywall_add_element_comment_price_sat, 500);
         assert_eq!(conf.boost_element_prices, vec![]);
         assert_eq!(conf.cors_origins, Vec::<String>::new());
+        assert_eq!(conf.nostr_bot_nsec, "");
         Ok(())
     }
 

@@ -139,6 +139,11 @@ names = { version = "0.14.0", default-features = false }
 # https://crates.io/crates/nostr
 nostr = { version = "0.45.5", default-features = false, features = ["std"] }
 
+# Publishes BTC Map's own notes (paid boosts) to public relays. aws-lc-rs
+# matches the TLS backend the Matrix client already uses
+# https://crates.io/crates/nostr-sdk
+nostr-sdk = { version = "0.45.7", default-features = false, features = ["aws_lc_rs", "rustls-tls-webpki-roots"] }
+
 # Used to query Bitcoin wallet balances from xpubs via a public Electrum server
 # https://github.com/bitcoindevkit/rust-electrum-client/releases
 electrum-client = { version = "0.25.0", default-features = false, features = ["use-rustls"] }
@@ -171,3 +176,5 @@ ts-rs = "12.0.1"
 # call `Keys::generate()`. Declaring it here keeps it out of the production
 # dependency set; feature unification enables it for test builds only.
 nostr = { version = "0.45.5", default-features = false, features = ["std", "os-rng"] }
+# In-memory relay for the boost-post publish test
+nostr-sdk = { version = "0.45.7", default-features = false, features = ["local-relay"] }
