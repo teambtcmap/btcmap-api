@@ -49,9 +49,9 @@ pub async fn select_by_uuid(uuid: impl Into<String>, pool: &Pool) -> Result<Invo
         .await?
 }
 
-pub async fn set_status(invoice_id: i64, status: InvoiceStatus, pool: &Pool) -> Result<Invoice> {
+pub async fn mark_paid(invoice_id: i64, pool: &Pool) -> Result<bool> {
     pool.get()
         .await?
-        .interact(move |conn| blocking_queries::set_status(invoice_id, status, conn))
+        .interact(move |conn| blocking_queries::mark_paid(invoice_id, conn))
         .await?
 }

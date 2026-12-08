@@ -159,9 +159,7 @@ pub async fn sync_unpaid_invoice(
         }
         let lnbits_response: CheckInvoiceResponse = lnbits_response.json().await?;
         if lnbits_response.paid {
-            db::main::invoice::queries::set_status(invoice.id, InvoiceStatus::Paid, pool).await?;
-            on_invoice_paid(invoice, pool, matrix_client).await?;
-            return Ok(true);
+            return on_settled(invoice, pool, matrix_client).await;
         }
     } else if invoice.source == "lnd" {
         let url = format!("https://lnd.btcmap.org/v1/invoice/{}", invoice.payment_hash,);
@@ -175,14 +173,26 @@ pub async fn sync_unpaid_invoice(
         }
         let lnd_response: CheckLndInvoiceResponse = lnd_response.json().await?;
         if lnd_response.state == "SETTLED" {
-            db::main::invoice::queries::set_status(invoice.id, InvoiceStatus::Paid, pool).await?;
-            on_invoice_paid(invoice, pool, matrix_client).await?;
-            return Ok(true);
+            return on_settled(invoice, pool, matrix_client).await;
         }
     } else {
         return Err("unknown invoice source".into());
     }
     Ok(false)
+}
+
+// The payment checks (sync cron, GET /v4/invoices/{id}, get_invoice RPC) can
+// overlap on one invoice. Only the one that marks it paid boosts and announces;
+// the others still report it as paid.
+async fn on_settled(
+    invoice: &Invoice,
+    pool: &Pool,
+    matrix_client: &Option<Client>,
+) -> Result<bool> {
+    if db::main::invoice::queries::mark_paid(invoice.id, pool).await? {
+        on_invoice_paid(invoice, pool, matrix_client).await?;
+    }
+    Ok(true)
 }
 
 pub async fn on_invoice_paid(
