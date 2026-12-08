@@ -22,9 +22,13 @@ const RELAYS: [&str; 3] = [
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Announces a paid boost from BTC Map's Nostr account, in the background.
-/// Does nothing while conf.nostr_bot_nsec is empty. A relay failure is
-/// logged and never fails the invoice that triggered it.
+/// Does nothing for a place without a name, or while conf.nostr_bot_nsec is
+/// empty. A relay failure is logged and never fails the invoice that
+/// triggered it.
 pub async fn post_boost(element: &Element, pool: &Pool) {
+    let Some(note) = boost_note(element) else {
+        return;
+    };
     let conf = match db::main::conf::queries::select(pool).await {
         Ok(conf) => conf,
         Err(e) => {
@@ -35,7 +39,6 @@ pub async fn post_boost(element: &Element, pool: &Pool) {
     let Some(keys) = bot_keys(&conf) else {
         return;
     };
-    let note = boost_note(element);
     actix_web::rt::spawn(async move {
         if let Err(e) = publish(&keys, note, &RELAYS).await {
             warn!(error = %e, "failed to post boost to nostr");
@@ -56,12 +59,15 @@ fn bot_keys(conf: &Conf) -> Option<Keys> {
     }
 }
 
-/// The note for a freshly boosted place. Name and city come from OSM, so they
-/// are cleaned like usernames: one line, no invisible characters, capped. A
-/// valid contact:nostr key gets mentioned, so the merchant sees the note and
-/// can repost it.
-fn boost_note(element: &Element) -> EventBuilder {
-    let name = clean_name(&element.name(Some("en")));
+/// The note for a freshly boosted place, None when it has no name to show.
+/// Name and city come from OSM, so they are cleaned like usernames: one line,
+/// no invisible characters, capped. A valid contact:nostr key gets mentioned,
+/// so the merchant sees the note and can repost it.
+fn boost_note(element: &Element) -> Option<EventBuilder> {
+    let name = ["name:en", "name"]
+        .into_iter()
+        .map(|tag| clean_name(element.overpass_data.tag(tag)))
+        .find(|name| !name.is_empty())?;
     let city = clean_name(element.overpass_data.tag("addr:city"));
     let place = if city.is_empty() {
         name
@@ -79,10 +85,11 @@ fn boost_note(element: &Element) -> EventBuilder {
         element.id,
     ));
 
-    EventBuilder::new(Kind::TextNote, content)
+    let note = EventBuilder::new(Kind::TextNote, content)
         .tag(Tag::hashtag("bitcoin"))
         .tag(Tag::hashtag("btcmap"))
-        .tag_maybe(merchant.map(Tag::public_key))
+        .tag_maybe(merchant.map(Tag::public_key));
+    Some(note)
 }
 
 async fn publish(keys: &Keys, note: EventBuilder, relays: &[&str]) -> Result<()> {
@@ -121,7 +128,10 @@ mod test {
     use nostr_sdk::local_relay::MockRelay;
 
     fn sign(element: &db::main::element::schema::Element) -> Event {
-        boost_note(element).finalize(&Keys::generate()).unwrap()
+        boost_note(element)
+            .unwrap()
+            .finalize(&Keys::generate())
+            .unwrap()
     }
 
     fn hashtags(event: &Event) -> Vec<&str> {
@@ -200,6 +210,22 @@ mod test {
         assert!(event
             .content
             .starts_with("⚡ Satoshi Cafe just got boosted"));
+        Ok(())
+    }
+
+    #[test]
+    async fn boost_note_skips_places_without_a_name() -> Result<()> {
+        let pool = pool();
+        let unnamed =
+            db::main::element::queries::insert(OverpassElement::mock_with_tags(1, &[]), &pool)
+                .await?;
+        assert!(boost_note(&unnamed).is_none());
+        let blank = db::main::element::queries::insert(
+            OverpassElement::mock_with_tags(2, &[("name", " \u{200B}\n")]),
+            &pool,
+        )
+        .await?;
+        assert!(boost_note(&blank).is_none());
         Ok(())
     }
 
