@@ -135,9 +135,19 @@ tokio-util = "0.7.20"
 names = { version = "0.14.0", default-features = false }
 
 # Nostr protocol types + Schnorr signature verification, used by the NIP-98
-# HTTP auth extractor
+# HTTP auth extractor. nip46 for the bunker URI of the boost notes' signer
 # https://crates.io/crates/nostr
-nostr = { version = "0.45.5", default-features = false, features = ["std"] }
+nostr = { version = "0.45.5", default-features = false, features = ["std", "nip46"] }
+
+# Publishes BTC Map's own notes (paid boosts) to public relays. aws-lc-rs
+# matches the TLS backend the Matrix client already uses
+# https://crates.io/crates/nostr-sdk
+nostr-sdk = { version = "0.45.7", default-features = false, features = ["aws_lc_rs", "rustls-tls-webpki-roots"] }
+
+# NIP-46 remote signing: a bunker on BTC Map's Nostr server signs the boost
+# notes, so the API never holds the account's nsec
+# https://crates.io/crates/nostr-connect
+nostr-connect = { version = "0.45.4", default-features = false, features = ["aws_lc_rs", "rustls-tls-webpki-roots"] }
 
 # Used to query Bitcoin wallet balances from xpubs via a public Electrum server
 # https://github.com/bitcoindevkit/rust-electrum-client/releases
@@ -167,7 +177,10 @@ sha2 = { version = "0.11.1", default-features = false, features = ["alloc"] }
 ts-rs = "12.0.1"
 
 [dev-dependencies]
-# `os-rng` (and therefore `rand`) is only needed by the NIP-98 tests, which
-# call `Keys::generate()`. Declaring it here keeps it out of the production
-# dependency set; feature unification enables it for test builds only.
+# The NIP-98 tests call `Keys::generate()`, which needs `os-rng` (and therefore
+# `rand`). nostr-sdk (boost posts) turns it on in production builds too; this
+# keeps the tests from depending on that.
 nostr = { version = "0.45.5", default-features = false, features = ["std", "os-rng"] }
+# In-memory relay for the boost-post publish test (which also runs a local
+# bunker from nostr-connect)
+nostr-sdk = { version = "0.45.7", default-features = false, features = ["local-relay"] }
