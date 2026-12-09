@@ -218,6 +218,17 @@ dependencies = [
 
 [[package]]
 name = "aes"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
+dependencies = [
+ "cfg-if",
+ "cipher 0.4.4",
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
+name = "aes"
 version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35f0f96ce78e38c3dc6d8948aa8163d06385be74000f3c7a95bf1eef35d3ea32"
@@ -862,6 +873,7 @@ dependencies = [
  "matrix-sdk",
  "names",
  "nostr",
+ "nostr-connect",
  "nostr-sdk",
  "regex",
  "reqwest 0.13.5",
@@ -3394,6 +3406,7 @@ version = "0.45.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38ca5c25a6df8d4d78fdf39b42792438f6ce22b4809ccbfdb27582ed9ca45407"
 dependencies = [
+ "aes 0.8.4",
  "base64 0.22.1",
  "bech32 0.12.0",
  "bip39",
@@ -3411,6 +3424,21 @@ dependencies = [
  "universal-time",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "nostr-connect"
+version = "0.45.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94ee36143dc6389b6f00a5bb72e5804e9d0a81e19795e96cd0af4abb76e57398"
+dependencies = [
+ "async-utility",
+ "futures-core",
+ "nostr",
+ "nostr-sdk",
+ "opaquerr",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -5919,7 +5947,7 @@ version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e322119358132f5fa8e529de9ed9af4cd67ae71ffc6f12c133f75d5c4ec9637"
 dependencies = [
- "aes",
+ "aes 0.9.3",
  "arrayvec",
  "base64 0.23.1",
  "base64ct",

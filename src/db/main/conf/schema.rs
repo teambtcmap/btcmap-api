@@ -18,7 +18,8 @@ pub enum Columns {
     LndReadonlyMacaroon,
     PpqKey,
     CorsOrigins,
-    NostrBotNsec,
+    NostrBunkerUri,
+    NostrBunkerClientKey,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -39,7 +40,8 @@ pub struct Conf {
     pub lnd_readonly_macaroon: String,
     pub ppq_key: String,
     pub cors_origins: Vec<String>,
-    pub nostr_bot_nsec: String,
+    pub nostr_bunker_uri: String,
+    pub nostr_bunker_client_key: String,
 }
 
 impl Conf {
@@ -56,7 +58,8 @@ impl Conf {
                 Columns::LndReadonlyMacaroon,
                 Columns::PpqKey,
                 Columns::CorsOrigins,
-                Columns::NostrBotNsec,
+                Columns::NostrBunkerUri,
+                Columns::NostrBunkerClientKey,
             ]
             .iter()
             .map(AsRef::as_ref)
@@ -96,7 +99,8 @@ impl Conf {
                 lnd_readonly_macaroon: row.get(Columns::LndReadonlyMacaroon.as_ref())?,
                 ppq_key: row.get(Columns::PpqKey.as_ref())?,
                 cors_origins,
-                nostr_bot_nsec: row.get(Columns::NostrBotNsec.as_ref())?,
+                nostr_bunker_uri: row.get(Columns::NostrBunkerUri.as_ref())?,
+                nostr_bunker_client_key: row.get(Columns::NostrBunkerClientKey.as_ref())?,
             })
         }
     }

@@ -5,9 +5,11 @@ use crate::{
 };
 
 use deadpool_sqlite::Pool;
-use nostr::event::{EventBuilder, FinalizeEvent, Kind, Tag};
+use nostr::event::{EventBuilder, FinalizeEventAsync, Kind, Tag};
 use nostr::key::{Keys, PublicKey};
 use nostr::nips::nip19::ToBech32;
+use nostr::nips::nip46::NostrConnectUri;
+use nostr_connect::client::NostrConnect;
 use nostr_sdk::client::Client;
 use tracing::{info, warn};
 
@@ -23,10 +25,15 @@ const RELAYS: [&str; 3] = [
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+// How long the bunker gets to answer each request (connect, get_public_key,
+// sign_event), relay round trip included
+const BUNKER_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Announces a paid boost from BTC Map's Nostr account, in the background.
 /// Does nothing for a place without a usable name (see [`boost_note`]), or
-/// while conf.nostr_bot_nsec is empty. A relay failure is logged and never fails the invoice that
-/// triggered it.
+/// while conf.nostr_bunker_uri is empty. BTC Map's bunker signs the note
+/// (NIP-46), so the API never holds the account's nsec. A bunker or relay
+/// failure is logged and never fails the invoice that triggered it.
 pub async fn post_boost(element: &Element, pool: &Pool) {
     let Some(note) = boost_note(element) else {
         return;
@@ -38,24 +45,36 @@ pub async fn post_boost(element: &Element, pool: &Pool) {
             return;
         }
     };
-    let Some(keys) = bot_keys(&conf) else {
+    let Some(signer) = bunker_signer(&conf) else {
         return;
     };
     actix_web::rt::spawn(async move {
-        if let Err(e) = publish(&keys, note, &RELAYS).await {
+        let posted = publish(&signer, note, &RELAYS).await;
+        signer.shutdown().await;
+        if let Err(e) = posted {
             warn!(error = %e, "failed to post boost to nostr");
         }
     });
 }
 
-fn bot_keys(conf: &Conf) -> Option<Keys> {
-    if conf.nostr_bot_nsec.is_empty() {
+// The client key is the API's own identity towards the bunker, not the
+// account's key. It must stay the same: the bunker approves it on the first
+// connect, and the URI's secret is meant to work only once.
+fn bunker_signer(conf: &Conf) -> Option<NostrConnect> {
+    if conf.nostr_bunker_uri.is_empty() {
         return None;
     }
-    match Keys::parse(&conf.nostr_bot_nsec) {
-        Ok(keys) => Some(keys),
+    let signer = NostrConnectUri::parse(&conf.nostr_bunker_uri)
+        .map_err(|e| format!("nostr_bunker_uri: {e}"))
+        .and_then(|uri| {
+            let client_keys = Keys::parse(&conf.nostr_bunker_client_key)
+                .map_err(|e| format!("nostr_bunker_client_key: {e}"))?;
+            NostrConnect::new(uri, client_keys, BUNKER_TIMEOUT, None).map_err(|e| e.to_string())
+        });
+    match signer {
+        Ok(signer) => Some(signer),
         Err(e) => {
-            warn!(error = %e, "nostr_bot_nsec is not a valid secret key");
+            warn!(error = %e, "invalid nostr bunker conf, not posting boost to nostr");
             None
         }
     }
@@ -136,8 +155,11 @@ fn has_link(text: &str) -> bool {
     })
 }
 
-async fn publish(keys: &Keys, note: EventBuilder, relays: &[&str]) -> Result<()> {
-    let event = note.finalize(keys).map_err(|e| e.to_string())?;
+async fn publish(signer: &NostrConnect, note: EventBuilder, relays: &[&str]) -> Result<()> {
+    let event = note
+        .finalize_async(signer)
+        .await
+        .map_err(|e| e.to_string())?;
     let client = Client::new();
     for relay in relays {
         client.add_relay(*relay).await.map_err(|e| e.to_string())?;
@@ -159,7 +181,7 @@ async fn publish(keys: &Keys, note: EventBuilder, relays: &[&str]) -> Result<()>
 
 #[cfg(test)]
 mod test {
-    use super::{boost_note, bot_keys, publish};
+    use super::{boost_note, bunker_signer, publish};
     use crate::{
         db::{self, main::conf::schema::Conf, main::test::pool},
         service::overpass::OverpassElement,
@@ -168,9 +190,18 @@ mod test {
 
     use actix_web::test;
     use nostr::event::{Event, EventBuilder, FinalizeEvent, Kind};
-    use nostr::key::Keys;
+    use nostr::filter::Filter;
+    use nostr::key::{AsyncGetPublicKey, Keys, PublicKey};
     use nostr::nips::nip19::ToBech32;
+    use nostr::nips::nip46::{NostrConnectRequest, NostrConnectUri};
+    use nostr_connect::client::NostrConnect;
+    use nostr_connect::signer::{
+        NostrConnectKeys, NostrConnectRemoteSigner, NostrConnectSignerActions,
+    };
+    use nostr_sdk::client::Client;
     use nostr_sdk::local_relay::MockRelay;
+
+    use std::time::Duration;
 
     fn sign(element: &db::main::element::schema::Element) -> Event {
         boost_note(element)
@@ -322,24 +353,124 @@ mod test {
     }
 
     #[test]
-    async fn bot_keys_needs_a_valid_nsec() {
+    async fn bunker_signer_needs_a_bunker_uri_and_a_client_key() {
         let mut conf = Conf::default();
-        assert!(bot_keys(&conf).is_none());
-        conf.nostr_bot_nsec = "not-a-key".into();
-        assert!(bot_keys(&conf).is_none());
-        let keys = Keys::generate();
-        conf.nostr_bot_nsec = keys.secret_key().to_bech32().unwrap();
-        assert_eq!(
-            bot_keys(&conf).map(|it| it.public_key()),
-            Some(keys.public_key())
+        assert!(bunker_signer(&conf).is_none());
+        conf.nostr_bunker_client_key = Keys::generate().secret_key().to_bech32().unwrap();
+        conf.nostr_bunker_uri = "not-a-uri".into();
+        assert!(bunker_signer(&conf).is_none());
+        conf.nostr_bunker_uri = format!(
+            "bunker://{}?relay=wss://relay.example.com&secret=s3cret",
+            Keys::generate().public_key().to_hex(),
         );
+        assert!(bunker_signer(&conf).is_some());
+        conf.nostr_bunker_client_key = "not-a-key".into();
+        assert!(bunker_signer(&conf).is_none());
+    }
+
+    // A local stand-in for BTC Map's bunker. Grants what the API needs and
+    // nothing else: connecting, the account's public key, and signing text notes
+    // (unless refuse_notes).
+    struct Bunker {
+        refuse_notes: bool,
+    }
+
+    impl NostrConnectSignerActions for Bunker {
+        fn approve(&self, _client: &PublicKey, req: &NostrConnectRequest) -> bool {
+            match req {
+                NostrConnectRequest::Connect { .. } | NostrConnectRequest::GetPublicKey => true,
+                NostrConnectRequest::SignEvent(unsigned) => {
+                    !self.refuse_notes && unsigned.kind == Kind::TextNote
+                }
+                _ => false,
+            }
+        }
+    }
+
+    // Starts a bunker for `account` on the relay at `url` and returns its URI
+    // once it answers. Relays don't keep NIP-46 requests (they're ephemeral),
+    // so a request sent before the bunker has subscribed would be lost.
+    async fn run_bunker(account: &Keys, url: &str, refuse_notes: bool) -> Result<NostrConnectUri> {
+        let bunker = NostrConnectRemoteSigner::new(
+            NostrConnectKeys::new(Keys::generate(), account.clone()),
+            [url],
+            Some("s3cret".into()),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let uri = bunker.bunker_uri();
+        actix_web::rt::spawn(async move { bunker.serve(Bunker { refuse_notes }).await });
+        for _ in 0..50 {
+            let probe = NostrConnect::new(
+                uri.clone(),
+                Keys::generate(),
+                Duration::from_millis(200),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+            let answered = probe.get_public_key_async().await.is_ok();
+            probe.shutdown().await;
+            if answered {
+                return Ok(uri);
+            }
+        }
+        Err("the bunker never answered".to_string().into())
+    }
+
+    // Posts like post_boost does: a fresh signer with the same client key each time
+    async fn post(uri: &NostrConnectUri, client_keys: &Keys, text: &str, url: &str) -> Result<()> {
+        let signer = NostrConnect::new(
+            uri.clone(),
+            client_keys.clone(),
+            Duration::from_secs(10),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let posted = publish(&signer, EventBuilder::new(Kind::TextNote, text), &[url]).await;
+        signer.shutdown().await;
+        posted
+    }
+
+    async fn notes_by(account: &Keys, url: &str) -> Result<Vec<String>> {
+        let reader = Client::new();
+        reader.add_relay(url).await.map_err(|e| e.to_string())?;
+        reader.connect().await;
+        let notes = reader
+            .fetch_events(
+                Filter::new()
+                    .author(account.public_key())
+                    .kind(Kind::TextNote),
+            )
+            .timeout(Duration::from_secs(5))
+            .await
+            .map_err(|e| e.to_string())?;
+        reader.shutdown().await;
+        let mut texts: Vec<String> = notes.into_iter().map(|it| it.content).collect();
+        texts.sort();
+        Ok(texts)
     }
 
     #[test]
-    async fn publish_gets_the_note_accepted_by_a_relay() -> Result<()> {
+    async fn publish_posts_notes_the_bunker_signs() -> Result<()> {
         let relay = MockRelay::run().await.map_err(|e| e.to_string())?;
         let url = relay.url().await.to_string();
-        let note = EventBuilder::new(Kind::TextNote, "hello");
-        publish(&Keys::generate(), note, &[url.as_str()]).await
+        let account = Keys::generate();
+        let uri = run_bunker(&account, &url, false).await?;
+        let client_keys = Keys::generate();
+        post(&uri, &client_keys, "first", &url).await?;
+        post(&uri, &client_keys, "second", &url).await?;
+        assert_eq!(notes_by(&account, &url).await?, vec!["first", "second"]);
+        Ok(())
+    }
+
+    #[test]
+    async fn publish_posts_nothing_when_the_bunker_refuses() -> Result<()> {
+        let relay = MockRelay::run().await.map_err(|e| e.to_string())?;
+        let url = relay.url().await.to_string();
+        let account = Keys::generate();
+        let uri = run_bunker(&account, &url, true).await?;
+        assert!(post(&uri, &Keys::generate(), "hello", &url).await.is_err());
+        assert!(notes_by(&account, &url).await?.is_empty());
+        Ok(())
     }
 }

@@ -80,8 +80,8 @@ CREATE TABLE conf(
     id INTEGER PRIMARY KEY NOT NULL,
     paywall_add_element_comment_price_sat INTEGER NOT NULL,
     boost_element_prices TEXT NOT NULL DEFAULT '[]'
-, lnbits_invoice_key TEXT NOT NULL DEFAULT '', gitea_api_key TEXT NOT NULL DEFAULT '', matrix_bot_password TEXT NOT NULL DEFAULT '', lnd_invoices_macaroon TEXT NOT NULL DEFAULT '', ppq_key TEXT NOT NULL DEFAULT '', lnd_readonly_macaroon TEXT NOT NULL DEFAULT '', cors_origins TEXT NOT NULL DEFAULT '', nostr_bot_nsec TEXT NOT NULL DEFAULT '') STRICT;
-INSERT INTO conf VALUES(1,500,'[]','','','','','','','','');
+, lnbits_invoice_key TEXT NOT NULL DEFAULT '', gitea_api_key TEXT NOT NULL DEFAULT '', matrix_bot_password TEXT NOT NULL DEFAULT '', lnd_invoices_macaroon TEXT NOT NULL DEFAULT '', ppq_key TEXT NOT NULL DEFAULT '', lnd_readonly_macaroon TEXT NOT NULL DEFAULT '', cors_origins TEXT NOT NULL DEFAULT '', nostr_bunker_uri TEXT NOT NULL DEFAULT '', nostr_bunker_client_key TEXT NOT NULL DEFAULT '') STRICT;
+INSERT INTO conf VALUES(1,500,'[]','','','','','','','','','');
 CREATE TABLE wallet(
     id INTEGER PRIMARY KEY NOT NULL,
     name TEXT NOT NULL UNIQUE,
