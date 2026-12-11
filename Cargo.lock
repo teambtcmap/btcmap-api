@@ -4527,7 +4527,7 @@ dependencies = [
 [[package]]
 name = "rustaticmap"
 version = "0.1.0"
-source = "git+https://github.com/bubelov/rustaticmap?rev=cef9e63eec1beb7123b0473fe5d0d3cf24119281#cef9e63eec1beb7123b0473fe5d0d3cf24119281"
+source = "git+https://github.com/bubelov/rustaticmap?rev=78cb7e4168cd4bf5533b7d9b0f6a294a4ddf3971#78cb7e4168cd4bf5533b7d9b0f6a294a4ddf3971"
 dependencies = [
  "image",
  "maplibre_native",
