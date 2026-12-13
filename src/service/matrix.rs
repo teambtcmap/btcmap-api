@@ -155,7 +155,10 @@ pub fn send_message(client: &Option<Client>, room_id: &str, message: &str) {
     let room_id = room_id.to_string();
     let message = message.to_string();
 
-    actix_web::rt::spawn(async move {
+    // `tokio::spawn`, not `actix_web::rt::spawn`: the latter is `spawn_local`
+    // and panics when called outside an actix worker's `LocalSet`, which
+    // non-handler callers (such as startup reporting) are.
+    tokio::spawn(async move {
         if let Err(e) = _send_message(&client, &room_id, &message).await {
             warn!(room_id, error = %e);
         }
