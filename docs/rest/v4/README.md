@@ -21,6 +21,7 @@ The latest and recommended version of the BTCMap API, offering improved performa
 - **[Areas](areas.md)** - Fetch areas, create and update areas as an area manager, admin or root, manage saved areas, and fetch per-area image and daily report data.
 - **[Search](search.md)** - Search areas and places by name, address and any other OSM tag.
 - **[Dashboard](dashboard.md)** - Fetch the internal infrastructure/analytics dashboard (private).
+- **[OSM Sync](osm.md)** - Fetch the OSM replication sync tip to monitor the mirror's health.
 
 ### Proposed
 - Need something extra? Let us know!

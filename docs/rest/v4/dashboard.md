@@ -18,7 +18,7 @@ Returns the same operational overview as the RPC `dashboard` method: place
 create/update/delete counts, import-origin stats, request-log stats (including
 the top RPC methods, REST calls and authenticated users over the last 24h),
 unique-IP breakdown by platform, storage usage, LND node stats, recent sync
-runs and wallet snapshots.
+runs, the OSM replication sync tip and wallet snapshots.
 
 This endpoint is **private**. It requires a `Bearer` token whose effective
 roles include `dashboard`, `admin` or `root`. Requests without a valid token
@@ -48,6 +48,7 @@ receive `401`, and authenticated users without a permitted role receive `403`.
   "storage": { "disks": [ /* per-disk usage */ ] },
   "lnd": null,
   "sync_runs": [ /* most recent sync runs */ ],
+  "osm_sync_tip": { "feed": "minute", "sequence": 7413026, "state_time": "2026-12-13T06:49:06Z", "updated_at": "2026-12-13T06:49:45.662Z" },
   "wallets": { "wallets": [ /* wallet snapshots */ ] }
 }
 ```

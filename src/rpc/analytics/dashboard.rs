@@ -2,6 +2,7 @@ use crate::db::log::request::queries as log_request_queries;
 use crate::db::log::sync::queries as log_sync_queries;
 use crate::db::log::LogPool;
 use crate::db::main::element_event::queries as element_event_queries;
+use crate::db::main::osm_sync_tip::queries as osm_sync_tip_queries;
 use crate::db::main::place_submission::queries as place_submission_queries;
 use crate::db::main::place_submission::schema::OriginSubmissionCounts;
 use crate::db::main::wallet::schema::Wallet;
@@ -34,6 +35,7 @@ pub struct Res {
     pub storage: StorageStats,
     pub lnd: Option<NodeStats>,
     pub sync_runs: Vec<SyncRun>,
+    pub osm_sync_tip: Option<OsmSyncTip>,
     pub wallets: Wallets,
 }
 
@@ -104,6 +106,19 @@ pub struct SyncRun {
     #[serde(with = "time::serde::rfc3339::option")]
     pub failed_at: Option<OffsetDateTime>,
     pub fail_reason: Option<String>,
+}
+
+/// Position of the OpenStreetMap replication ingester. `state_time` is the
+/// upstream timestamp of the last applied file; `updated_at` is when the local
+/// cursor last advanced, which is the signal to watch for a stalled mirror.
+#[derive(Serialize)]
+pub struct OsmSyncTip {
+    pub feed: String,
+    pub sequence: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub state_time: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Serialize)]
@@ -280,6 +295,19 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
         other_humans: raw_unique_ips.other_humans,
         bots: raw_unique_ips.bots,
     };
+    let osm_sync_tip = match osm_sync_tip_queries::select(pool).await {
+        Ok(Some(tip)) => Some(OsmSyncTip {
+            feed: tip.feed,
+            sequence: tip.sequence,
+            state_time: tip.state_time,
+            updated_at: tip.updated_at,
+        }),
+        Ok(None) => None,
+        Err(err) => {
+            warn!(%err, "failed to load osm sync tip");
+            None
+        }
+    };
     Ok(Res {
         started_at,
         finished_at,
@@ -293,6 +321,7 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
         },
         lnd,
         sync_runs,
+        osm_sync_tip,
         wallets,
     })
 }
@@ -456,6 +485,7 @@ mod test {
         assert!(res.logs.top_rest_api_calls.is_empty());
         assert!(res.logs.top_users.is_empty());
         assert!(res.sync_runs.is_empty());
+        assert!(res.osm_sync_tip.is_none());
         assert!(res.lnd.is_none());
         assert!(res.wallets.wallets.is_empty());
         assert_eq!(0, res.unique_ips_24h.web);
@@ -464,6 +494,31 @@ mod test {
         assert_eq!(0, res.unique_ips_24h.other_humans);
         assert_eq!(0, res.unique_ips_24h.bots);
         assert!(res.finished_at >= res.started_at);
+        Ok(())
+    }
+
+    #[test]
+    async fn returns_osm_sync_tip() -> Result<()> {
+        let pool = pool();
+        let log_pool = log_pool();
+        crate::db::main::osm_sync_tip::queries::upsert(
+            "minute",
+            7413026,
+            time::macros::datetime!(2026-12-13 06:49:06 UTC),
+            &pool,
+        )
+        .await?;
+
+        let res = super::run(&pool, &log_pool).await?;
+
+        let tip = res.osm_sync_tip.expect("sync tip should be present");
+        assert_eq!("minute", tip.feed);
+        assert_eq!(7413026, tip.sequence);
+        assert_eq!(
+            time::macros::datetime!(2026-12-13 06:49:06 UTC),
+            tip.state_time
+        );
+        assert!(tip.updated_at > tip.state_time);
         Ok(())
     }
 
