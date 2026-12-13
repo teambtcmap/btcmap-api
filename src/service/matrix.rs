@@ -65,7 +65,7 @@ async fn _init(pool: &Pool) -> Option<Client> {
     info!("logging in");
     let auth_res = client
         .matrix_auth()
-        .login_username("btcmapbot", "P5TMrT9cetM3YM")
+        .login_username("btcmapbot", &conf.matrix_bot_password)
         .send()
         .await;
     match auth_res {
