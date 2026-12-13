@@ -1,1 +1,3 @@
 /target
+/osm-snapshot.sql
+/osm-snapshot.sql.gz

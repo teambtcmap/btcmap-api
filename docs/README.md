@@ -32,3 +32,13 @@ Some of the apps using RPC interface:
 - [Our official event admin app](https://eventadmin.btcmap.org/)
 - [Club Orange place import pipeline](https://www.cluborange.org/)
 - [Square place import pipeline](https://cash.app/)
+
+## Internal Subsystems
+
+### OSM Replication
+
+The API maintains a standalone mirror of the Bitcoin-related OpenStreetMap
+elements using the official planet replication diffs. It runs alongside the
+server and keeps immutable version history for point-in-time snapshots.
+
+[Read OSM replication docs](osm-replication.md)

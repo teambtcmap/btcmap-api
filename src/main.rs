@@ -56,6 +56,7 @@ async fn main() -> Result<()> {
     init_env();
 
     let main_pool = db::main::pool()?;
+    service::osm_replication::seed_if_configured(&main_pool).await?;
     let image_pool = db::image::pool()?;
     let log_pool = db::log::pool()?;
 
@@ -75,6 +76,7 @@ async fn main() -> Result<()> {
     // See the note in `service::wallet_cache::init` for why this matters.
     let shutdown = CancellationToken::new();
     service::wallet_cache::init(&main_pool, shutdown.clone());
+    service::osm_replication::init(&main_pool, shutdown.clone());
 
     HttpServer::new(move || {
         App::new()

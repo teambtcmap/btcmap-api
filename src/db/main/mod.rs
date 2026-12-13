@@ -11,6 +11,18 @@ pub mod element_issue;
 pub mod event;
 pub mod invoice;
 pub mod note;
+// The OSM mirror is populated by the replication ingester. The per-table query
+// helpers are the public surface for that ingester and for a future REST/RPC
+// view; some are only exercised by tests today, so keep them compile-clean.
+#[allow(dead_code)]
+pub mod osm_changeset;
+#[allow(dead_code)]
+pub mod osm_diff_run;
+#[allow(dead_code)]
+pub mod osm_element;
+#[allow(dead_code)]
+pub mod osm_element_history;
+pub mod osm_sync_tip;
 pub mod osm_user;
 pub mod place_import_origin;
 pub mod place_report;

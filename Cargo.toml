@@ -165,6 +165,8 @@ sha2 = { version = "0.11.1", default-features = false, features = ["alloc"] }
 # generate its API types from this crate (dev tool; no runtime use)
 # https://github.com/Aleph-Alpha/ts-rs/blob/main/CHANGELOG.md
 ts-rs = "12.0.1"
+flate2 = "1.1.11"
+quick-xml = "0.42.0"
 
 [dev-dependencies]
 # `os-rng` (and therefore `rand`) is only needed by the NIP-98 tests, which

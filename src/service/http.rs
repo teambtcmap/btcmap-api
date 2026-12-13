@@ -16,3 +16,16 @@ pub fn client() -> Result<reqwest::Client> {
 pub fn client_with_timeout(timeout: Duration) -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder().timeout(timeout).build()?)
 }
+
+/// Same as [`client_with_timeout`], but sends an explicit `User-Agent`.
+/// OSMF asks services to identify their application; reqwest sends none by
+/// default.
+pub fn client_with_timeout_and_user_agent(
+    timeout: Duration,
+    user_agent: &str,
+) -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .timeout(timeout)
+        .user_agent(user_agent)
+        .build()?)
+}
