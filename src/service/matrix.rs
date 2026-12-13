@@ -7,7 +7,7 @@ use matrix_sdk::{
     config::SyncSettings, ruma::events::room::message::RoomMessageEventContent, Client,
 };
 use tokio::sync::OnceCell;
-use tokio::time::{sleep, Duration};
+use tokio::time::{sleep, Duration, Instant};
 use tracing::{error, info, warn};
 
 pub static ROOM_PLACE_COMMENTS: &str = "!yWWvFhceozjhXmtksv:matrix.org";
@@ -103,6 +103,39 @@ async fn _init(pool: &Pool) -> Option<Client> {
 
 pub fn try_client(_pool: &Pool) -> Option<Client> {
     MATRIX_CLIENT.get().and_then(|c| c.clone())
+}
+
+/// Announces a successful (re)start in the infrastructure room.
+///
+/// Called once after the HTTP server has bound its port. It waits in the
+/// background for the Matrix client started by [`init`] and does nothing when
+/// Matrix is not configured or failed to initialize, so self-reporting can
+/// never hold up or break startup.
+pub fn report_startup() {
+    const MESSAGE: &str = "API service (re)started successfully";
+    const READY_TIMEOUT: Duration = Duration::from_secs(120);
+
+    tokio::spawn(async move {
+        let deadline = Instant::now() + READY_TIMEOUT;
+        loop {
+            match MATRIX_CLIENT.get() {
+                Some(Some(client)) => {
+                    send_message(&Some(client.clone()), ROOM_INFRASTRUCTURE, MESSAGE);
+                    return;
+                }
+                // Configured but initialization failed; the reason is already
+                // logged by `init`.
+                Some(None) => return,
+                None if Instant::now() < deadline => {
+                    sleep(Duration::from_millis(250)).await;
+                }
+                None => {
+                    info!("matrix client not ready; skipping startup notification");
+                    return;
+                }
+            }
+        }
+    });
 }
 
 pub fn send_message(client: &Option<Client>, room_id: &str, message: &str) {

@@ -78,7 +78,7 @@ async fn main() -> Result<()> {
     service::wallet_cache::init(&main_pool, shutdown.clone());
     service::osm_replication::init(&main_pool, shutdown.clone());
 
-    HttpServer::new(move || {
+    let server = HttpServer::new(move || {
         App::new()
             .wrap(Log)
             .wrap(NormalizePath::trim())
@@ -302,9 +302,13 @@ async fn main() -> Result<()> {
             )
     })
     .client_request_timeout(Duration::from_millis(0))
-    .bind(("127.0.0.1", 8000))?
-    .run()
-    .await?;
+    .bind(("127.0.0.1", 8000))?;
+
+    // The port is bound now, so the "service (re)started" report is accurate.
+    // It runs in the background and is skipped when Matrix is unavailable.
+    service::matrix::report_startup();
+
+    server.run().await?;
 
     // Signal background tasks to exit so they don't keep the actix runtime's
     // blocking pool alive while the runtime is being dropped.
