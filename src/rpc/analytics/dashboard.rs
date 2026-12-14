@@ -148,6 +148,8 @@ pub struct TxSummary {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct PlatformUniqueIps24h {
     pub web: i64,
+    pub web_app: i64,
+    pub desktop: i64,
     pub android: i64,
     pub ios: i64,
     pub other_humans: i64,
@@ -292,6 +294,8 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
     let raw_unique_ips = log_request_queries::select_platform_unique_ips_24h(log_pool).await?;
     let unique_ips_24h = PlatformUniqueIps24h {
         web: raw_unique_ips.web,
+        web_app: raw_unique_ips.web_app,
+        desktop: raw_unique_ips.desktop,
         android: raw_unique_ips.android,
         ios: raw_unique_ips.ios,
         other_humans: raw_unique_ips.other_humans,
@@ -497,6 +501,8 @@ mod test {
         assert!(res.lnd.is_none());
         assert!(res.wallets.wallets.is_empty());
         assert_eq!(0, res.unique_ips_24h.web);
+        assert_eq!(0, res.unique_ips_24h.web_app);
+        assert_eq!(0, res.unique_ips_24h.desktop);
         assert_eq!(0, res.unique_ips_24h.android);
         assert_eq!(0, res.unique_ips_24h.ios);
         assert_eq!(0, res.unique_ips_24h.other_humans);
@@ -599,6 +605,20 @@ mod test {
         .await?;
         insert_now(
             &log_pool,
+            "10.0.0.9".to_string(),
+            Some("btcmap-web".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        insert_now(
+            &log_pool,
+            "10.0.0.10".to_string(),
+            Some("btcmap-desktop".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        insert_now(
+            &log_pool,
             "10.0.0.3".to_string(),
             Some("BTC Map Android 56".to_string()),
             "/v4/places".to_string(),
@@ -661,6 +681,8 @@ mod test {
 
         let res = super::run(&pool, &log_pool).await?;
         assert_eq!(2, res.unique_ips_24h.web);
+        assert_eq!(1, res.unique_ips_24h.web_app);
+        assert_eq!(1, res.unique_ips_24h.desktop);
         assert_eq!(2, res.unique_ips_24h.android, "current + old fork");
         assert_eq!(1, res.unique_ips_24h.ios);
         assert_eq!(2, res.unique_ips_24h.other_humans);

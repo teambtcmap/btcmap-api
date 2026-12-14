@@ -341,6 +341,8 @@ pub fn select_top_users(since: OffsetDateTime, conn: &Connection) -> Result<Vec<
 
 pub struct PlatformUniqueIps24h {
     pub web: i64,
+    pub web_app: i64,
+    pub desktop: i64,
     pub android: i64,
     pub ios: i64,
     pub other_humans: i64,
@@ -352,8 +354,10 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
     //   1. bot            if any request from the IP matched a known bot signature
     //   2. android        if any request matched an official Android client UA (current or old fork)
     //   3. ios            if any request matched an official iOS client UA
-    //   4. web            if any request matched the official web client UA
-    //   5. other_humans   otherwise (regular browsers, curl/scripts with no bot signature,
+    //   4. web_app        if any request matched the official wasm web app UA
+    //   5. desktop        if any request matched the official desktop app UA
+    //   6. web            if any request matched the official website UA
+    //   7. other_humans   otherwise (regular browsers, curl/scripts with no bot signature,
     //                      or clients whose UA is missing/empty)
     // The bucketing is mutually exclusive per IP and prefers the most specific platform match.
     let sql = format!(
@@ -367,6 +371,8 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
             )
             SELECT
                 COALESCE(SUM(CASE WHEN classify = 'web' THEN 1 ELSE 0 END), 0) AS web,
+                COALESCE(SUM(CASE WHEN classify = 'web_app' THEN 1 ELSE 0 END), 0) AS web_app,
+                COALESCE(SUM(CASE WHEN classify = 'desktop' THEN 1 ELSE 0 END), 0) AS desktop,
                 COALESCE(SUM(CASE WHEN classify = 'android' THEN 1 ELSE 0 END), 0) AS android,
                 COALESCE(SUM(CASE WHEN classify = 'ios' THEN 1 ELSE 0 END), 0) AS ios,
                 COALESCE(SUM(CASE WHEN classify = 'other_humans' THEN 1 ELSE 0 END), 0) AS other_humans,
@@ -390,6 +396,8 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
                         THEN 'bots'
                         WHEN uas LIKE 'BTC Map Android%' OR uas LIKE 'okhttp/5.0.0-alpha.14' THEN 'android'
                         WHEN uas LIKE '%CFNetwork%' THEN 'ios'
+                        WHEN uas LIKE '%btcmap-web%' THEN 'web_app'
+                        WHEN uas LIKE '%btcmap-desktop%' THEN 'desktop'
                         WHEN uas LIKE 'btcmap.org' THEN 'web'
                         ELSE 'other_humans'
                     END AS classify
@@ -397,18 +405,29 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
             )
         "#,
     );
-    let (web, android, ios, other_humans, bots): (i64, i64, i64, i64, i64) =
-        conn.query_row(&sql, [], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-            ))
-        })?;
+    let (web, web_app, desktop, android, ios, other_humans, bots): (
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    ) = conn.query_row(&sql, [], |row| {
+        Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+            row.get(6)?,
+        ))
+    })?;
     Ok(PlatformUniqueIps24h {
         web,
+        web_app,
+        desktop,
         android,
         ios,
         other_humans,
