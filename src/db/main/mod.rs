@@ -58,16 +58,17 @@ impl std::ops::Deref for MainPool {
 }
 
 pub fn pool() -> Result<MainPool> {
+    let path = super::db_file_path("main.db")?;
+    super::migrate(&path, run_migrations)?;
     let pool_size = std::thread::available_parallelism()
         .map(|n| n.get() * 2)
         .unwrap_or(8);
-    Config::new(super::db_file_path("main.db")?)
+    Config::new(path)
         .builder(Runtime::Tokio1)?
         .max_size(pool_size)
         .post_create(Hook::Fn(Box::new(|conn, _| {
             let mut conn = conn.lock().unwrap();
             super::configure_connection(&mut conn);
-            run_migrations(&mut conn).unwrap();
             Ok(())
         })))
         .build()

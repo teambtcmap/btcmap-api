@@ -30,16 +30,17 @@ impl std::ops::Deref for ImagePool {
 }
 
 pub fn pool() -> Result<ImagePool> {
+    let path = super::db_file_path("image.db")?;
+    super::migrate(&path, run_migrations)?;
     let pool_size = std::thread::available_parallelism()
         .map(|n| n.get() * 2)
         .unwrap_or(8);
-    let config = Config::new(super::db_file_path("image.db")?)
+    let config = Config::new(path)
         .builder(Runtime::Tokio1)?
         .max_size(pool_size)
         .post_create(Hook::Fn(Box::new(|conn, _| {
             let mut conn = conn.lock().unwrap();
             super::configure_connection(&mut conn);
-            run_migrations(&mut conn).unwrap();
             Ok(())
         })));
     let pool = config.build()?;
