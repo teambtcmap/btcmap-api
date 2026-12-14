@@ -102,7 +102,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 # Renders OpenGraph map cards from OpenFreeMap vector tiles. Pinned to a commit
 # because the crate isn't published on crates.io yet.
 # https://github.com/bubelov/rustaticmap
-rustaticmap = { git = "https://github.com/bubelov/rustaticmap", rev = "cef9e63eec1beb7123b0473fe5d0d3cf24119281" }
+rustaticmap = { git = "https://github.com/bubelov/rustaticmap", rev = "78cb7e4168cd4bf5533b7d9b0f6a294a4ddf3971" }
 
 # Used to extract tip addresses from OSM profiles
 # https://github.com/rust-lang/regex/blob/master/CHANGELOG.md
