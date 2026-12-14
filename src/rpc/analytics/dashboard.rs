@@ -218,12 +218,13 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
             count: it.count,
         })
         .collect();
+    let request_counts = log_request_queries::select_counts_since(d1, d7, d30, log_pool).await?;
     let logs = LogStats {
         file_size_bytes: log_db_file_size(),
         requests: PeriodCounts {
-            d1: log_request_queries::select_count_since(d1, log_pool).await?,
-            d7: log_request_queries::select_count_since(d7, log_pool).await?,
-            d30: log_request_queries::select_count_since(d30, log_pool).await?,
+            d1: request_counts.d1,
+            d7: request_counts.d7,
+            d30: request_counts.d30,
         },
         top_rpcs: log_request_queries::select_top_rpc_methods(d1, log_pool)
             .await?
@@ -269,11 +270,12 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let finished_at = OffsetDateTime::now_utc();
-    let generation_time_ms = (finished_at - started_at).whole_milliseconds() as i64;
     let lnd = match lnd::get_node_stats(pool).await {
         Ok(stats) => Some(stats),
         Err(err) => {
+            // A node that is unreachable (e.g. the host is not allow-listed)
+            // must not fail the dashboard: `null` tells the client to render
+            // the Lightning card as unavailable.
             warn!(%err, "failed to fetch lnd node stats");
             None
         }
@@ -308,6 +310,14 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
             None
         }
     };
+    let storage = StorageStats {
+        disks: storage_stats(),
+    };
+    // Measure the whole snapshot, not just the first half: the LND probe,
+    // wallet cache, unique-IP aggregation and disk stats are part of the time
+    // a client waits for this response.
+    let finished_at = OffsetDateTime::now_utc();
+    let generation_time_ms = (finished_at - started_at).whole_milliseconds() as i64;
     Ok(Res {
         started_at,
         finished_at,
@@ -316,9 +326,7 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
         imports,
         logs,
         unique_ips_24h,
-        storage: StorageStats {
-            disks: storage_stats(),
-        },
+        storage,
         lnd,
         sync_runs,
         osm_sync_tip,
@@ -836,12 +844,14 @@ mod test {
             .get()
             .await?
             .interact(move |conn| {
+                // The log is append-only, so insert oldest first; the request
+                // counts rely on dates increasing with ids.
                 conn.execute(
-                    "INSERT INTO request (ip, path, response_code, processing_time_ns, date) VALUES ('10.0.0.1', '/api/v1/recent', 200, 1000000, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                    "INSERT INTO request (ip, path, response_code, processing_time_ns, date) VALUES ('10.0.0.2', '/api/v1/old', 200, 1000000, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days'))",
                     [],
                 )?;
                 conn.execute(
-                    "INSERT INTO request (ip, path, response_code, processing_time_ns, date) VALUES ('10.0.0.2', '/api/v1/old', 200, 1000000, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days'))",
+                    "INSERT INTO request (ip, path, response_code, processing_time_ns, date) VALUES ('10.0.0.1', '/api/v1/recent', 200, 1000000, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                     [],
                 )
             })

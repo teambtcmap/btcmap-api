@@ -3,6 +3,13 @@ use crate::Result;
 use deadpool_sqlite::Pool;
 use serde::Deserialize;
 use serde::Serialize;
+use std::time::Duration;
+
+/// The node exposes a public endpoint, so a host that is not allow-listed (or
+/// simply cannot reach it) must not stall the dashboard. Both balance calls
+/// are issued together and bounded by this timeout; the dashboard turns the
+/// resulting error into `lnd: null`.
+const LND_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 struct BlockchainBalanceResponse {
@@ -41,15 +48,15 @@ pub async fn get_node_stats(pool: &Pool) -> Result<NodeStats> {
     if conf.lnd_readonly_macaroon.is_empty() {
         Err("lnd readonly macaroon is not set")?
     }
-    let client = crate::service::http::client()?;
-    let blockchain: BlockchainBalanceResponse = get(
-        &client,
-        "/v1/balance/blockchain",
-        &conf.lnd_readonly_macaroon,
-    )
-    .await?;
-    let channels: ChannelBalanceResponse =
-        get(&client, "/v1/balance/channels", &conf.lnd_readonly_macaroon).await?;
+    let client = crate::service::http::client_with_timeout(LND_TIMEOUT)?;
+    let (blockchain, channels) = tokio::try_join!(
+        get::<BlockchainBalanceResponse>(
+            &client,
+            "/v1/balance/blockchain",
+            &conf.lnd_readonly_macaroon,
+        ),
+        get::<ChannelBalanceResponse>(&client, "/v1/balance/channels", &conf.lnd_readonly_macaroon,),
+    )?;
     let parse = |s: &str| s.parse::<i64>().unwrap_or(0);
     let onchain_total_sat = parse(&blockchain.total_balance);
     let outbound = parse(&channels.local_balance.sat);

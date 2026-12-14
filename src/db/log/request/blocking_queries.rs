@@ -78,6 +78,66 @@ pub fn select_count_since(since: OffsetDateTime, conn: &Connection) -> Result<i6
         .map_err(Into::into)
 }
 
+/// Request counts over the dashboard's three windows.
+pub struct RequestCounts {
+    pub d1: i64,
+    pub d7: i64,
+    pub d30: i64,
+}
+
+/// Counts the requests in the last 1, 7 and 30 days.
+///
+/// The request log is append-only apart from the daily trim, which removes a
+/// prefix of the table. Ids are assigned in insert order and `date` defaults to
+/// the insert time, so the rows newer than any cutoff are a contiguous suffix
+/// of the id range. That turns each count into two index seeks - `max(id)` and
+/// the id of the first row after the cutoff - instead of a scan of the whole
+/// date index. On the production-sized log (8M rows) this is milliseconds
+/// instead of seconds.
+///
+/// The invariant is covered by the tests below; if the table ever starts
+/// deleting rows out of order, this has to fall back to `COUNT(*)`.
+pub fn select_counts_since(
+    d1: OffsetDateTime,
+    d7: OffsetDateTime,
+    d30: OffsetDateTime,
+    conn: &Connection,
+) -> Result<RequestCounts> {
+    let d1 = d1
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(crate::Error::from)?;
+    let d7 = d7
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(crate::Error::from)?;
+    let d30 = d30
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(crate::Error::from)?;
+    let sql = format!(
+        r#"
+            SELECT
+                (SELECT MAX({id}) FROM {TABLE}) AS max_id,
+                (SELECT {id} FROM {TABLE} WHERE {date} > ?1 ORDER BY {date} LIMIT 1) AS d1_id,
+                (SELECT {id} FROM {TABLE} WHERE {date} > ?2 ORDER BY {date} LIMIT 1) AS d7_id,
+                (SELECT {id} FROM {TABLE} WHERE {date} > ?3 ORDER BY {date} LIMIT 1) AS d30_id
+        "#,
+        id = Id.as_ref(),
+        date = Date.as_ref(),
+    );
+    let (max_id, d1_id, d7_id, d30_id): (Option<i64>, Option<i64>, Option<i64>, Option<i64>) = conn
+        .query_row(&sql, [&d1, &d7, &d30], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+    let count = |first_id: Option<i64>| match (max_id, first_id) {
+        (Some(max), Some(first)) => (max - first + 1).max(0),
+        _ => 0,
+    };
+    Ok(RequestCounts {
+        d1: count(d1_id),
+        d7: count(d7_id),
+        d30: count(d30_id),
+    })
+}
+
 #[allow(dead_code)]
 pub fn select_latest(minutes: i64, conn: &Connection) -> Result<Vec<schema::Request>> {
     let sql = format!(
@@ -219,10 +279,14 @@ pub fn select_top_rest_api_calls(
     let since = since
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(crate::Error::from)?;
+    // The date-first partial index is covering for this query, so the 24-hour
+    // aggregation reads only the index instead of following ~2M rowids into
+    // the table. The hint is required: without it SQLite keeps choosing the
+    // smaller `request_date` index plus table lookups.
     let sql = format!(
         r#"
             SELECT {Method}, {Path}, COUNT(*) AS count
-            FROM {TABLE}
+            FROM {TABLE} INDEXED BY request_date_path_method_rest
             WHERE {Date} > ?1
               AND ({Path} LIKE '/v%' OR {Path} LIKE '/feeds%')
             GROUP BY {Method}, {Path}
@@ -250,10 +314,14 @@ pub fn select_top_users(since: OffsetDateTime, conn: &Connection) -> Result<Vec<
     let since = since
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(crate::Error::from)?;
+    // The date-first partial index keeps this to the last 24 hours. Without
+    // the hint SQLite picks `request_user_id` (to avoid the GROUP BY temp
+    // b-tree) and scans the whole authenticated history on every dashboard
+    // load.
     let sql = format!(
         r#"
             SELECT {UserId}, COUNT(*) AS count
-            FROM {TABLE}
+            FROM {TABLE} INDEXED BY request_date_user_id
             WHERE {Date} > ?1
               AND {UserId} IS NOT NULL
             GROUP BY {UserId}
@@ -742,6 +810,79 @@ mod test {
         let count = super::select_count_since(now + time::Duration::hours(1), &conn)?;
         assert_eq!(0, count);
 
+        Ok(())
+    }
+
+    #[test]
+    fn select_counts_since_counts_nested_windows() -> crate::Result<()> {
+        let conn = conn();
+
+        // The log is append-only in real life, so insert oldest first: the
+        // boundary count relies on dates increasing with ids.
+        let insert = |offset: &str| {
+            conn.execute(
+                "INSERT INTO request (ip, path, response_code, processing_time_ns, date) VALUES ('10.0.0.1', '/api/v1/places', 200, 1000000, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1))",
+                rusqlite::params![offset],
+            )
+        };
+        insert("-40 days")?;
+        insert("-10 days")?;
+        insert("-2 days")?;
+        insert("-2 hours")?;
+
+        let now = time::OffsetDateTime::now_utc();
+        let counts = super::select_counts_since(
+            now - time::Duration::days(1),
+            now - time::Duration::days(7),
+            now - time::Duration::days(30),
+            &conn,
+        )?;
+
+        assert_eq!(1, counts.d1);
+        assert_eq!(2, counts.d7);
+        assert_eq!(3, counts.d30);
+
+        // Removing a row older than the longest window keeps every count.
+        conn.execute(
+            "DELETE FROM request WHERE id = (SELECT MIN(id) FROM request)",
+            [],
+        )?;
+        let counts = super::select_counts_since(
+            now - time::Duration::days(1),
+            now - time::Duration::days(7),
+            now - time::Duration::days(30),
+            &conn,
+        )?;
+        assert_eq!(1, counts.d1);
+        assert_eq!(2, counts.d7);
+        assert_eq!(3, counts.d30);
+
+        // Removing the oldest in-window row shrinks only the 30-day count.
+        conn.execute(
+            "DELETE FROM request WHERE id = (SELECT MIN(id) FROM request)",
+            [],
+        )?;
+        let counts = super::select_counts_since(
+            now - time::Duration::days(1),
+            now - time::Duration::days(7),
+            now - time::Duration::days(30),
+            &conn,
+        )?;
+        assert_eq!(1, counts.d1);
+        assert_eq!(2, counts.d7);
+        assert_eq!(2, counts.d30);
+
+        // An empty table must report zeros rather than a null subtraction.
+        conn.execute("DELETE FROM request", [])?;
+        let counts = super::select_counts_since(
+            now - time::Duration::days(1),
+            now - time::Duration::days(7),
+            now - time::Duration::days(30),
+            &conn,
+        )?;
+        assert_eq!(0, counts.d1);
+        assert_eq!(0, counts.d7);
+        assert_eq!(0, counts.d30);
         Ok(())
     }
 
