@@ -44,7 +44,7 @@ receive `401`, and authenticated users without a permitted role receive `403`.
     "top_rest_api_calls": [ { "method": "GET", "path": "/v4/places", "count": 0 } ],
     "top_users": [ { "user_id": 10, "name": "Scheduler", "count": 1819 } ]
   },
-  "unique_ips_24h": { "web": 0, "web_app": 0, "desktop": 0, "android": 0, "ios": 0, "other_humans": 0, "bots": 0 },
+  "unique_ips_24h": { "web": 0, "web_app": 0, "desktop": 0, "android": 0, "ios": 0, "other_apps": 0, "scripts": 0, "other_humans": 0, "bots": 0 },
   "storage": { "disks": [ /* per-disk usage */ ] },
   "lnd": null,
   "sync_runs": [ /* most recent sync runs */ ],

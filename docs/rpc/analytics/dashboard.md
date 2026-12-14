@@ -113,6 +113,8 @@ Returns a high-level analytics dashboard snapshot, including the time the report
     "desktop": 17,
     "android": 214,
     "ios": 89,
+    "other_apps": 180,
+    "scripts": 264,
     "other_humans": 1668,
     "bots": 854
   },
@@ -215,14 +217,16 @@ Returns a high-level analytics dashboard snapshot, including the time the report
   - `method`: HTTP method of the request (e.g. `GET`, `POST`); may be empty for requests logged before the `method` column was added
   - `path`: Request path (e.g. `/v2/elements`, `/v4/places/search`)
   - `count`: Number of times this (method, path) combination was called in the window
-- `unique_ips_24h`: Number of unique client IP addresses seen in the last 24 hours, bucketed by the platform inferred from the request's `User-Agent` header. Platform buckets are counted independently: an IP that used more than one official client (for example an Android phone and the desktop app behind the same NAT) appears in each matching bucket, so the platform buckets can sum to more than the number of unique IPs. Bots are excluded from every platform bucket, including `other_humans`. Contains:
+- `unique_ips_24h`: Number of unique client IP addresses seen in the last 24 hours, bucketed by the client inferred from the request's `User-Agent` header. Client buckets are counted independently: an IP that used more than one client (for example an Android phone and the desktop app behind the same NAT) appears in each matching bucket, so the client buckets can sum to more than the number of unique IPs. Bots are excluded from every client bucket, including `other_humans`. Contains:
   - `web`: Distinct IPs whose `User-Agent` is exactly `btcmap.org` (the official website client)
   - `web_app`: Distinct IPs whose `User-Agent` is `btcmap-web` (the official wasm web app)
   - `desktop`: Distinct IPs whose `User-Agent` is `btcmap-desktop` (the official desktop app)
   - `android`: Distinct IPs whose `User-Agent` starts with `BTC Map Android` (official Android client) or is exactly `okhttp/5.0.0-alpha.14` (an older build of the same client that hasn't been updated to set a custom `User-Agent`)
   - `ios`: Distinct IPs whose `User-Agent` contains `CFNetwork` (the official iOS client, which identifies as `BTCMap/<version> CFNetwork/...`)
-  - `other_humans`: Distinct non-bot IPs whose requests don't match any of the platform signatures — typically humans browsing btcmap.org in a regular browser (desktop or mobile Safari/Chrome), people using `curl` / `node` / scripts without a bot-like UA, or clients that send no `User-Agent` at all. This is the best proxy for "human traffic that isn't using one of the official apps"
-  - `bots`: Distinct IPs whose requests match a known bot, crawler, link-preview, or test signature. Includes any UA containing `bot`, `spider`, or `crawler` (case-insensitive), plus `Zapier`, `Twitterbot`, `facebookexternalhit`, `meta-externalagent`, `Applebot`, `AhrefsBot`, `SemrushBot`, `DuckDuckBot`, `Bytespider`, and `btcmap-e2e-tests`. Search-engine crawlers (Googlebot, Bingbot, Baiduspider, Sogou, DuckDuckBot, Amazonbot, etc.) fall in this bucket. An IP that sends a mix of bot and non-bot requests in the window is counted only here, so a bot UA never inflates a platform bucket
+  - `other_apps`: Distinct IPs using a non-official app client: a generic `okhttp/...` UA other than the official alpha.14, or an `Amethyst/...` UA
+  - `scripts`: Distinct IPs using a CLI or HTTP library: `curl/...`, `axios/...`, a UA containing `node` or `got (`, `Go-http-client/...`, `python-requests/...`, `python-urllib/...`, `httpx/...`, or `aiohttp/...`
+  - `other_humans`: Distinct non-bot IPs whose requests don't match any client or script signature — typically humans browsing btcmap.org in a regular browser (desktop or mobile Safari/Chrome), unknown clients, or clients that send no `User-Agent` at all. This is the best proxy for "human traffic that isn't using one of the known apps"
+  - `bots`: Distinct IPs whose requests match a known bot, crawler, link-preview, or test signature. Includes any UA containing `bot`, `spider`, or `crawler` (case-insensitive), plus `Zapier`, `Twitterbot`, `facebookexternalhit`, `meta-externalagent`, `Applebot`, `AhrefsBot`, `SemrushBot`, `DuckDuckBot`, `Bytespider`, `btcmap-e2e-tests`, `GoogleOther`, `Google-Read-Aloud`, `bestofbitcoin.net`, `CoinMaplyResearch`, `SaturdayBitcoinDiscovery`, `btcmap-app-pages`, `newhedge-btcmap`, `cocorotus-btcmap-sync`, `IBC-BTCMapSync`, `BTCmap-weekly-digest`, `BTCmap-daily-check`, `btcmap-nz-count`, `micwyn-btcmap-import`, and `HermesAgent`. Search-engine crawlers (Googlebot, Bingbot, Baiduspider, Sogou, DuckDuckBot, Amazonbot, etc.) fall in this bucket. An IP that sends a mix of bot and non-bot requests in the window is counted only here, so a bot UA never inflates a client bucket
 - `storage.disks`: Disk usage stats for the host's real block devices (e.g. `/dev/sda1`, `/dev/mapper/root`, `/dev/nvme0n1p1`). Virtual filesystems such as `tmpfs`, `devtmpfs`, `sysfs`, `proc`, `overlay`, and `efivarfs` are excluded. Sourced from `df -PB1`. Each entry contains:
   - `device`: Device file path (always starts with `/dev/`)
   - `mount_point`: Where the device is mounted

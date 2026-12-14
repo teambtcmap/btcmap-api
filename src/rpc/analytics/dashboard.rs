@@ -152,6 +152,8 @@ pub struct PlatformUniqueIps24h {
     pub desktop: i64,
     pub android: i64,
     pub ios: i64,
+    pub other_apps: i64,
+    pub scripts: i64,
     pub other_humans: i64,
     pub bots: i64,
 }
@@ -298,6 +300,8 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
         desktop: raw_unique_ips.desktop,
         android: raw_unique_ips.android,
         ios: raw_unique_ips.ios,
+        other_apps: raw_unique_ips.other_apps,
+        scripts: raw_unique_ips.scripts,
         other_humans: raw_unique_ips.other_humans,
         bots: raw_unique_ips.bots,
     };
@@ -505,6 +509,8 @@ mod test {
         assert_eq!(0, res.unique_ips_24h.desktop);
         assert_eq!(0, res.unique_ips_24h.android);
         assert_eq!(0, res.unique_ips_24h.ios);
+        assert_eq!(0, res.unique_ips_24h.other_apps);
+        assert_eq!(0, res.unique_ips_24h.scripts);
         assert_eq!(0, res.unique_ips_24h.other_humans);
         assert_eq!(0, res.unique_ips_24h.bots);
         assert!(res.finished_at >= res.started_at);
@@ -640,6 +646,46 @@ mod test {
             "/v4/places".to_string(),
         )
         .await?;
+        // Other apps: generic okhttp clients (not the official alpha.14) and
+        // Amethyst.
+        insert_now(
+            &log_pool,
+            "10.0.0.13".to_string(),
+            Some("okhttp/4.12.0".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        insert_now(
+            &log_pool,
+            "10.0.0.14".to_string(),
+            Some("Amethyst/1.22.2".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        // Scripts: CLI and HTTP libraries.
+        insert_now(
+            &log_pool,
+            "10.0.0.15".to_string(),
+            Some("axios/1.6.8".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        // Google agents and named integrations are bots even without "bot" in
+        // the UA.
+        insert_now(
+            &log_pool,
+            "10.0.0.16".to_string(),
+            Some("Mozilla/5.0 (compatible; GoogleOther)".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        insert_now(
+            &log_pool,
+            "10.0.0.17".to_string(),
+            Some("newhedge-btcmap".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
         insert_now(
             &log_pool,
             "10.0.0.3".to_string(),
@@ -662,7 +708,7 @@ mod test {
             "/v4/places".to_string(),
         )
         .await?;
-        // other_humans: cli + NULL UA
+        // scripts: CLI
         insert_now(
             &log_pool,
             "10.0.0.5".to_string(),
@@ -670,6 +716,7 @@ mod test {
             "/v4/places".to_string(),
         )
         .await?;
+        // other_humans: NULL UA
         insert_now(
             &log_pool,
             "10.0.0.6".to_string(),
@@ -714,8 +761,10 @@ mod test {
             "current + old fork + shared with desktop"
         );
         assert_eq!(1, res.unique_ips_24h.ios);
-        assert_eq!(2, res.unique_ips_24h.other_humans);
-        assert_eq!(3, res.unique_ips_24h.bots);
+        assert_eq!(2, res.unique_ips_24h.other_apps);
+        assert_eq!(2, res.unique_ips_24h.scripts);
+        assert_eq!(1, res.unique_ips_24h.other_humans);
+        assert_eq!(5, res.unique_ips_24h.bots);
         Ok(())
     }
 

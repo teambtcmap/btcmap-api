@@ -345,15 +345,18 @@ pub struct PlatformUniqueIps24h {
     pub desktop: i64,
     pub android: i64,
     pub ios: i64,
+    pub other_apps: i64,
+    pub scripts: i64,
     pub other_humans: i64,
     pub bots: i64,
 }
 
 pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqueIps24h> {
-    // Count every platform independently: an IP that used more than one official
+    // Count every kind of client independently: an IP that used more than one
     // client (an Android phone and the desktop app behind the same NAT, say) is
-    // counted in each matching bucket. Bot IPs are counted only as bots and are
-    // excluded from every platform bucket, including other humans.
+    // counted in each matching bucket. Bots are counted only as bots and are
+    // excluded from every other bucket, so crawlers never inflate a client
+    // category or the human remainder.
     let sql = format!(
         r#"
             WITH ip_ua AS (
@@ -370,15 +373,23 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
                           OR uas LIKE '%spider%' COLLATE NOCASE
                           OR uas LIKE '%crawler%' COLLATE NOCASE
                           OR uas LIKE 'Zapier%' COLLATE NOCASE
-                          OR uas LIKE 'Twitterbot%' COLLATE NOCASE
                           OR uas LIKE 'facebookexternalhit%' COLLATE NOCASE
                           OR uas LIKE 'meta-externalagent%' COLLATE NOCASE
-                          OR uas LIKE 'Applebot%' COLLATE NOCASE
-                          OR uas LIKE 'AhrefsBot%' COLLATE NOCASE
-                          OR uas LIKE 'SemrushBot%' COLLATE NOCASE
-                          OR uas LIKE 'DuckDuckBot%' COLLATE NOCASE
-                          OR uas LIKE 'Bytespider%' COLLATE NOCASE
-                          OR uas LIKE 'btcmap-e2e-tests%' COLLATE NOCASE,
+                          OR uas LIKE 'btcmap-e2e-tests%' COLLATE NOCASE
+                          OR uas LIKE '%GoogleOther%' COLLATE NOCASE
+                          OR uas LIKE '%Google-Read-Aloud%' COLLATE NOCASE
+                          OR uas LIKE '%bestofbitcoin.net%' COLLATE NOCASE
+                          OR uas LIKE '%CoinMaplyResearch%' COLLATE NOCASE
+                          OR uas LIKE '%SaturdayBitcoinDiscovery%' COLLATE NOCASE
+                          OR uas LIKE '%btcmap-app-pages%' COLLATE NOCASE
+                          OR uas LIKE '%newhedge-btcmap%' COLLATE NOCASE
+                          OR uas LIKE '%cocorotus-btcmap-sync%' COLLATE NOCASE
+                          OR uas LIKE '%IBC-BTCMapSync%' COLLATE NOCASE
+                          OR uas LIKE '%BTCmap-weekly-digest%' COLLATE NOCASE
+                          OR uas LIKE '%BTCmap-daily-check%' COLLATE NOCASE
+                          OR uas LIKE '%btcmap-nz-count%' COLLATE NOCASE
+                          OR uas LIKE '%micwyn-btcmap-import%' COLLATE NOCASE
+                          OR uas LIKE '%HermesAgent%' COLLATE NOCASE,
                         0
                     ) AS is_bot,
                     COALESCE(uas LIKE 'btcmap.org', 0) AS is_web,
@@ -388,7 +399,24 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
                         uas LIKE 'BTC Map Android%' OR uas LIKE 'okhttp/5.0.0-alpha.14',
                         0
                     ) AS is_android,
-                    COALESCE(uas LIKE '%CFNetwork%', 0) AS is_ios
+                    COALESCE(uas LIKE '%CFNetwork%', 0) AS is_ios,
+                    COALESCE(
+                        (uas LIKE '%okhttp/%' AND uas NOT LIKE '%okhttp/5.0.0-alpha.14%')
+                          OR uas LIKE '%Amethyst/%',
+                        0
+                    ) AS is_other_app,
+                    COALESCE(
+                        uas LIKE '%curl/%'
+                          OR uas LIKE '%axios/%'
+                          OR uas LIKE '%node%'
+                          OR uas LIKE '%Go-http-client/%'
+                          OR uas LIKE '%got (%'
+                          OR uas LIKE '%python-requests/%'
+                          OR uas LIKE '%python-urllib/%'
+                          OR uas LIKE '%httpx/%'
+                          OR uas LIKE '%aiohttp/%',
+                        0
+                    ) AS is_script
                 FROM ip_ua
             )
             SELECT
@@ -397,16 +425,23 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
                 COALESCE(SUM(CASE WHEN NOT is_bot AND is_desktop THEN 1 ELSE 0 END), 0) AS desktop,
                 COALESCE(SUM(CASE WHEN NOT is_bot AND is_android THEN 1 ELSE 0 END), 0) AS android,
                 COALESCE(SUM(CASE WHEN NOT is_bot AND is_ios THEN 1 ELSE 0 END), 0) AS ios,
+                COALESCE(SUM(CASE WHEN NOT is_bot AND is_other_app THEN 1 ELSE 0 END), 0) AS other_apps,
+                COALESCE(SUM(CASE WHEN NOT is_bot AND is_script THEN 1 ELSE 0 END), 0) AS scripts,
                 COALESCE(SUM(
                     CASE WHEN NOT is_bot
-                        AND NOT (is_web OR is_web_app OR is_desktop OR is_android OR is_ios)
+                        AND NOT (
+                            is_web OR is_web_app OR is_desktop OR is_android OR is_ios
+                            OR is_other_app OR is_script
+                        )
                     THEN 1 ELSE 0 END
                 ), 0) AS other_humans,
                 COALESCE(SUM(CASE WHEN is_bot THEN 1 ELSE 0 END), 0) AS bots
             FROM flags
         "#,
     );
-    let (web, web_app, desktop, android, ios, other_humans, bots): (
+    let (web, web_app, desktop, android, ios, other_apps, scripts, other_humans, bots): (
+        i64,
+        i64,
         i64,
         i64,
         i64,
@@ -423,6 +458,8 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
             row.get(4)?,
             row.get(5)?,
             row.get(6)?,
+            row.get(7)?,
+            row.get(8)?,
         ))
     })?;
     Ok(PlatformUniqueIps24h {
@@ -431,6 +468,8 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
         desktop,
         android,
         ios,
+        other_apps,
+        scripts,
         other_humans,
         bots,
     })
@@ -939,6 +978,8 @@ mod test {
         assert_eq!(0, report.web);
         assert_eq!(0, report.android);
         assert_eq!(0, report.ios);
+        assert_eq!(0, report.other_apps);
+        assert_eq!(0, report.scripts);
         assert_eq!(0, report.other_humans);
         assert_eq!(0, report.bots);
         Ok(())
@@ -971,8 +1012,9 @@ mod test {
             "10.0.0.6",
             Some("BTCMap/19 CFNetwork/1494.0.7 Darwin/23.4.0"),
         )?;
-        // other_humans: cli, mobile Safari, NULL UA, browsers
+        // scripts: CLI
         insert("10.0.0.7", Some("curl/8.5.0"))?;
+        // other_humans: mobile Safari, NULL UA
         insert(
             "10.0.0.8",
             Some("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)"),
@@ -983,7 +1025,8 @@ mod test {
         insert("10.0.0.11", Some("Mozilla/5.0 (compatible; Googlebot/2.1)"))?;
         insert("10.0.0.12", Some("Baiduspider-render/2.0"))?;
         insert("10.0.0.13", Some("btcmap-e2e-tests/1.0"))?;
-        // mixed IP: bot UA once and human UA another time -> bots wins (priority)
+        // mixed IP: a bot UA excludes the IP from every other bucket, even when
+        // it also sent a browser UA.
         insert(
             "10.0.0.14",
             Some("Mozilla/5.0 (Windows NT 10.0; Chrome/149)"),
@@ -1013,8 +1056,13 @@ mod test {
         );
         assert_eq!(1, report.ios, "ios counts distinct CFNetwork IPs");
         assert_eq!(
-            3, report.other_humans,
-            "other_humans: curl, mobile Safari, NULL UA"
+            2, report.other_humans,
+            "other_humans: mobile Safari and the NULL UA"
+        );
+        assert_eq!(1, report.scripts, "scripts: curl");
+        assert_eq!(
+            0, report.other_apps,
+            "no generic app clients in the fixture"
         );
         assert_eq!(
             5, report.bots,
