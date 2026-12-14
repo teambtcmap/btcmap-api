@@ -350,16 +350,10 @@ pub struct PlatformUniqueIps24h {
 }
 
 pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqueIps24h> {
-    // Assign each distinct IP a single platform based on its User-Agent(s) seen in the window:
-    //   1. bot            if any request from the IP matched a known bot signature
-    //   2. android        if any request matched an official Android client UA (current or old fork)
-    //   3. ios            if any request matched an official iOS client UA
-    //   4. web_app        if any request matched the official wasm web app UA
-    //   5. desktop        if any request matched the official desktop app UA
-    //   6. web            if any request matched the official website UA
-    //   7. other_humans   otherwise (regular browsers, curl/scripts with no bot signature,
-    //                      or clients whose UA is missing/empty)
-    // The bucketing is mutually exclusive per IP and prefers the most specific platform match.
+    // Count every platform independently: an IP that used more than one official
+    // client (an Android phone and the desktop app behind the same NAT, say) is
+    // counted in each matching bucket. Bot IPs are counted only as bots and are
+    // excluded from every platform bucket, including other humans.
     let sql = format!(
         r#"
             WITH ip_ua AS (
@@ -368,19 +362,11 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
                 FROM {TABLE}
                 WHERE {Date} >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-24 hours')
                 GROUP BY {Ip}
-            )
-            SELECT
-                COALESCE(SUM(CASE WHEN classify = 'web' THEN 1 ELSE 0 END), 0) AS web,
-                COALESCE(SUM(CASE WHEN classify = 'web_app' THEN 1 ELSE 0 END), 0) AS web_app,
-                COALESCE(SUM(CASE WHEN classify = 'desktop' THEN 1 ELSE 0 END), 0) AS desktop,
-                COALESCE(SUM(CASE WHEN classify = 'android' THEN 1 ELSE 0 END), 0) AS android,
-                COALESCE(SUM(CASE WHEN classify = 'ios' THEN 1 ELSE 0 END), 0) AS ios,
-                COALESCE(SUM(CASE WHEN classify = 'other_humans' THEN 1 ELSE 0 END), 0) AS other_humans,
-                COALESCE(SUM(CASE WHEN classify = 'bots' THEN 1 ELSE 0 END), 0) AS bots
-            FROM (
+            ),
+            flags AS (
                 SELECT
-                    CASE
-                        WHEN uas LIKE '%bot%' COLLATE NOCASE
+                    COALESCE(
+                        uas LIKE '%bot%' COLLATE NOCASE
                           OR uas LIKE '%spider%' COLLATE NOCASE
                           OR uas LIKE '%crawler%' COLLATE NOCASE
                           OR uas LIKE 'Zapier%' COLLATE NOCASE
@@ -392,17 +378,32 @@ pub fn select_platform_unique_ips_24h(conn: &Connection) -> Result<PlatformUniqu
                           OR uas LIKE 'SemrushBot%' COLLATE NOCASE
                           OR uas LIKE 'DuckDuckBot%' COLLATE NOCASE
                           OR uas LIKE 'Bytespider%' COLLATE NOCASE
-                          OR uas LIKE 'btcmap-e2e-tests%' COLLATE NOCASE
-                        THEN 'bots'
-                        WHEN uas LIKE 'BTC Map Android%' OR uas LIKE 'okhttp/5.0.0-alpha.14' THEN 'android'
-                        WHEN uas LIKE '%CFNetwork%' THEN 'ios'
-                        WHEN uas LIKE '%btcmap-web%' THEN 'web_app'
-                        WHEN uas LIKE '%btcmap-desktop%' THEN 'desktop'
-                        WHEN uas LIKE 'btcmap.org' THEN 'web'
-                        ELSE 'other_humans'
-                    END AS classify
+                          OR uas LIKE 'btcmap-e2e-tests%' COLLATE NOCASE,
+                        0
+                    ) AS is_bot,
+                    COALESCE(uas LIKE 'btcmap.org', 0) AS is_web,
+                    COALESCE(uas LIKE '%btcmap-web%', 0) AS is_web_app,
+                    COALESCE(uas LIKE '%btcmap-desktop%', 0) AS is_desktop,
+                    COALESCE(
+                        uas LIKE 'BTC Map Android%' OR uas LIKE 'okhttp/5.0.0-alpha.14',
+                        0
+                    ) AS is_android,
+                    COALESCE(uas LIKE '%CFNetwork%', 0) AS is_ios
                 FROM ip_ua
             )
+            SELECT
+                COALESCE(SUM(CASE WHEN NOT is_bot AND is_web THEN 1 ELSE 0 END), 0) AS web,
+                COALESCE(SUM(CASE WHEN NOT is_bot AND is_web_app THEN 1 ELSE 0 END), 0) AS web_app,
+                COALESCE(SUM(CASE WHEN NOT is_bot AND is_desktop THEN 1 ELSE 0 END), 0) AS desktop,
+                COALESCE(SUM(CASE WHEN NOT is_bot AND is_android THEN 1 ELSE 0 END), 0) AS android,
+                COALESCE(SUM(CASE WHEN NOT is_bot AND is_ios THEN 1 ELSE 0 END), 0) AS ios,
+                COALESCE(SUM(
+                    CASE WHEN NOT is_bot
+                        AND NOT (is_web OR is_web_app OR is_desktop OR is_android OR is_ios)
+                    THEN 1 ELSE 0 END
+                ), 0) AS other_humans,
+                COALESCE(SUM(CASE WHEN is_bot THEN 1 ELSE 0 END), 0) AS bots
+            FROM flags
         "#,
     );
     let (web, web_app, desktop, android, ios, other_humans, bots): (

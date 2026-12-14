@@ -617,6 +617,29 @@ mod test {
             "/v4/places".to_string(),
         )
         .await?;
+        // An IP that used both the Android and desktop apps counts in both.
+        insert_now(
+            &log_pool,
+            "10.0.0.11".to_string(),
+            Some("BTC Map Android 56".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        insert_now(
+            &log_pool,
+            "10.0.0.11".to_string(),
+            Some("btcmap-desktop".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
+        // A bot IP never inflates a platform bucket.
+        insert_now(
+            &log_pool,
+            "10.0.0.12".to_string(),
+            Some("Mozilla/5.0 (compatible; Googlebot/2.1) btcmap-desktop".to_string()),
+            "/v4/places".to_string(),
+        )
+        .await?;
         insert_now(
             &log_pool,
             "10.0.0.3".to_string(),
@@ -682,11 +705,17 @@ mod test {
         let res = super::run(&pool, &log_pool).await?;
         assert_eq!(2, res.unique_ips_24h.web);
         assert_eq!(1, res.unique_ips_24h.web_app);
-        assert_eq!(1, res.unique_ips_24h.desktop);
-        assert_eq!(2, res.unique_ips_24h.android, "current + old fork");
+        assert_eq!(
+            2, res.unique_ips_24h.desktop,
+            "desktop only + shared with android"
+        );
+        assert_eq!(
+            3, res.unique_ips_24h.android,
+            "current + old fork + shared with desktop"
+        );
         assert_eq!(1, res.unique_ips_24h.ios);
         assert_eq!(2, res.unique_ips_24h.other_humans);
-        assert_eq!(2, res.unique_ips_24h.bots);
+        assert_eq!(3, res.unique_ips_24h.bots);
         Ok(())
     }
 
