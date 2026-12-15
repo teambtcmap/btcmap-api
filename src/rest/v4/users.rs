@@ -405,6 +405,7 @@ pub async fn patch(
 #[ts(export)]
 pub struct CreateTokenArgs {
     pub label: Option<String>,
+    pub password: Option<String>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -582,6 +583,12 @@ pub async fn delete_nostr(
     Ok(Json(NostrIdentityResponse { npub: None }))
 }
 
+/// `POST /v4/users/{username}/tokens`
+///
+/// The password travels in the JSON body (`password`), so any UTF-8 password
+/// works and browsers can send it. Older clients put the password in
+/// `Authorization: Bearer <password>`; that header is still accepted as a
+/// fallback when the body has no password.
 #[post("/{username}/tokens")]
 pub async fn create_token(
     req: actix_web::HttpRequest,
@@ -589,13 +596,16 @@ pub async fn create_token(
     args: Json<CreateTokenArgs>,
     pool: Data<MainPool>,
 ) -> Result<Json<CreateTokenResponse>, RestApiError> {
-    let password = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .map(String::from)
-        .ok_or_else(RestApiError::unauthorized)?;
+    let password = match args.password.clone() {
+        Some(password) => password,
+        None => req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .map(String::from)
+            .ok_or_else(RestApiError::unauthorized)?,
+    };
 
     let user = db::main::user::queries::select_by_name(&*username, &pool)
         .await
@@ -1098,6 +1108,74 @@ mod test {
 
     fn make_password_hash(password: &str) -> String {
         service::auth::hash_password(password).unwrap()
+    }
+
+    #[test]
+    async fn create_token_accepts_password_in_json_body() -> Result<()> {
+        let pool = pool();
+        let user =
+            db::main::user::queries::insert("satoshi", &make_password_hash("pässwörd’😀"), &pool)
+                .await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(create_token)),
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/users/satoshi/tokens")
+            .set_json(json!({"password": "pässwörd’😀", "label": "device"}))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+
+        assert!(res["token"].as_str().is_some_and(|token| !token.is_empty()));
+        assert_eq!(res["user"]["id"], user.id);
+        Ok(())
+    }
+
+    #[test]
+    async fn create_token_accepts_legacy_password_header() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert("satoshi", &make_password_hash("secret"), &pool)
+            .await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(create_token)),
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/users/satoshi/tokens")
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .set_json(json!({"label": "device"}))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+
+        assert!(res["token"].as_str().is_some_and(|token| !token.is_empty()));
+        assert_eq!(res["user"]["id"], user.id);
+        Ok(())
+    }
+
+    #[test]
+    async fn create_token_requires_password() -> Result<()> {
+        let pool = pool();
+        db::main::user::queries::insert("satoshi", &make_password_hash("secret"), &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(create_token)),
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/users/satoshi/tokens")
+            .set_json(json!({"label": "device"}))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        Ok(())
     }
 
     #[test]

@@ -221,21 +221,21 @@ curl -X PATCH https://api.btcmap.org/v4/users/124 \
 
 ### Create Token
 
-Creates a new authentication token for the user. Authenticates via password in the Authorization header.
+Creates a new authentication token for the user. Authenticates with the user's password in the JSON request body, which accepts the full UTF-8 password alphabet. Older clients may still send the password in the `Authorization: Bearer <password>` header; that legacy form is accepted when the body has no `password` field, but is limited to ASCII passwords and cannot represent every password a browser or API client can set.
 
 #### Example Request
 
 ```bash
 curl -X POST https://api.btcmap.org/v4/users/satoshi/tokens \
-  -H "Authorization: Bearer YourPassword" \
   -H "Content-Type: application/json" \
-  -d '{"label": "my-device"}'
+  -d '{"password": "YourPassword", "label": "my-device"}'
 ```
 
 #### Request Body
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| password | String | Yes | The account password |
 | label | String | No | Label for the token (e.g., "my-device", "mobile") |
 
 #### Response

@@ -74,7 +74,7 @@ where
                 }
             };
             let body_str = body.clone();
-            let body_str = str::from_utf8(&body_str).ok();
+            let body_str = str::from_utf8(&body_str).ok().map(redact_sensitive_fields);
             req.set_payload(bytes_to_payload(body));
             let res = svc.call(req).await?;
             let time_ns = Instant::now().duration_since(started_at).as_nanos();
@@ -108,7 +108,7 @@ where
                 method,
                 path,
                 query: query.map(ToString::to_string),
-                body: body_str.map(ToString::to_string),
+                body: body_str,
                 response_code,
                 processing_time_ns: time_ns as i64,
             };
@@ -131,4 +131,66 @@ fn bytes_to_payload(buf: Bytes) -> Payload {
     let (_, mut pl) = h1::Payload::create(true);
     pl.unread_data(buf);
     dev::Payload::from(pl)
+}
+
+/// Replaces password fields in a JSON request body with a marker before it is
+/// written to the request log. Sign-in, sign-up and password-change requests
+/// carry credentials in their bodies, and the log stores bodies verbatim; the
+/// rest of the body (such as a JSON-RPC `method`) is preserved.
+fn redact_sensitive_fields(body: &str) -> String {
+    fn redact(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, value) in map.iter_mut() {
+                    if matches!(key.as_str(), "password" | "old_password" | "new_password") {
+                        *value = serde_json::Value::String("[redacted]".to_string());
+                    } else {
+                        redact(value);
+                    }
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for value in items {
+                    redact(value);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return body.to_string();
+    };
+    redact(&mut value);
+    value.to_string()
+}
+
+#[cfg(test)]
+mod test {
+    use super::redact_sensitive_fields;
+
+    #[test]
+    fn redacts_password_fields_from_json_bodies() {
+        let body = r#"{"jsonrpc":"2.0","method":"signin","params":{"username":"satoshi","password":"pässwörd","label":"web"},"id":1}"#;
+        let redacted = redact_sensitive_fields(body);
+        assert!(!redacted.contains("pässwörd"));
+        assert!(redacted.contains(r#""password":"[redacted]""#));
+        assert!(redacted.contains(r#""method":"signin""#));
+        assert!(redacted.contains(r#""username":"satoshi""#));
+    }
+
+    #[test]
+    fn redacts_old_and_new_passwords() {
+        let body = r#"{"old_password":"old","new_password":"new"}"#;
+        let redacted = redact_sensitive_fields(body);
+        assert_eq!(
+            redacted,
+            r#"{"old_password":"[redacted]","new_password":"[redacted]"}"#
+        );
+    }
+
+    #[test]
+    fn leaves_non_json_bodies_unchanged() {
+        assert_eq!(redact_sensitive_fields("not json"), "not json");
+    }
 }

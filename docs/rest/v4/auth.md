@@ -15,7 +15,8 @@ Both paths mint the same kind of opaque Bearer token, sent as
 > the Bearer token presented, whichever route minted it. Password login is
 > still **not** under `/v4/auth`; it lives at
 > `POST /v4/users/{username}/tokens` ([Create Token](users.md#create-token)),
-> which takes the password in an `Authorization: Bearer <password>` header.
+> which takes the password in the JSON request body. Legacy clients may still
+> send it in an `Authorization: Bearer <password>` header.
 
 ## Available Endpoints
 
