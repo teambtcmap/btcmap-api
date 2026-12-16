@@ -21,9 +21,16 @@ curl https://api.btcmap.org/v4/place-comments/quote
 
 ```json
 {
-  "quote_sat": 500
+  "quote_sat": 500,
+  "admin_quote_sat": 1
 }
 ```
+
+`quote_sat` is the price that applies to the caller: requests carrying an
+`admin` or `root` token receive the admin price, everyone else the regular
+comment price. `admin_quote_sat` is always the discounted admin/root price.
+The same applicable price is used for the invoice created when ordering a
+comment.
 
 ### Order Comment
 

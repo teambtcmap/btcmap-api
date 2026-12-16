@@ -2,6 +2,7 @@ use crate::db;
 use crate::db::main::conf::schema::Conf;
 use crate::db::main::element_comment::schema::ElementComment;
 use crate::db::main::MainPool;
+use crate::rest::auth::Auth;
 use crate::rest::error::RestApiError;
 use crate::rest::error::RestResult;
 use crate::service;
@@ -100,14 +101,28 @@ pub async fn get_by_id(id: Path<i64>, pool: Data<MainPool>) -> Result<Json<Item>
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, rename = "PlaceCommentQuote")]
 pub struct Quote {
+    /// The price that applies to the caller: the admin price for an admin or
+    /// root token, the regular comment price otherwise.
     #[ts(type = "number")]
     pub quote_sat: i64,
+    /// The discounted comment price for admins and roots.
+    #[ts(type = "number")]
+    pub admin_quote_sat: i64,
+}
+
+fn comment_price_sat(conf: &Conf, is_admin: bool) -> i64 {
+    if is_admin {
+        conf.paywall_add_element_comment_admin_price_sat
+    } else {
+        conf.paywall_add_element_comment_price_sat
+    }
 }
 
 #[get("/quote")]
-pub async fn get_quote(conf: Data<Conf>) -> RestResult<Quote> {
+pub async fn get_quote(auth: Auth, conf: Data<Conf>) -> RestResult<Quote> {
     Ok(Json(Quote {
-        quote_sat: conf.paywall_add_element_comment_price_sat,
+        quote_sat: comment_price_sat(&conf, auth.is_admin()),
+        admin_quote_sat: conf.paywall_add_element_comment_admin_price_sat,
     }))
 }
 
@@ -127,6 +142,7 @@ pub struct PostResponse {
 
 #[post("")]
 pub async fn post(
+    auth: Auth,
     args: Json<PostArgs>,
     conf: Data<Conf>,
     pool: Data<MainPool>,
@@ -154,7 +170,7 @@ pub async fn post(
     let invoice = service::invoice::create(
         "lnd",
         format!("element_comment:{}:publish", comment.id),
-        conf.paywall_add_element_comment_price_sat,
+        comment_price_sat(&conf, auth.is_admin()),
         &pool,
     )
     .await
@@ -167,13 +183,76 @@ pub async fn post(
 
 #[cfg(test)]
 mod test {
+    use crate::db::main::conf::schema::Conf;
+    use crate::db::main::user::schema::Role;
     use crate::rest::error::RestApiError;
     use crate::rest::error::RestResult;
+    use actix_web::http::header;
     use actix_web::post;
     use actix_web::test::TestRequest;
     use actix_web::web::scope;
+    use actix_web::web::Data;
     use actix_web::web::Json;
     use actix_web::{test, App};
+
+    fn test_conf() -> Conf {
+        Conf {
+            paywall_add_element_comment_price_sat: 500,
+            paywall_add_element_comment_admin_price_sat: 1,
+            ..Conf::default()
+        }
+    }
+
+    #[test]
+    async fn quote_returns_regular_and_admin_prices_for_anonymous() -> crate::Result<()> {
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(test_conf()))
+                .service(scope("/place-comments").service(super::get_quote)),
+        )
+        .await;
+        let req = TestRequest::get().uri("/place-comments/quote").to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res["quote_sat"], 500);
+        assert_eq!(res["admin_quote_sat"], 1);
+        Ok(())
+    }
+
+    #[test]
+    async fn quote_uses_admin_price_for_admin_token() -> crate::Result<()> {
+        let pool = crate::db::main::test::pool();
+        let user = crate::db::main::user::queries::insert("admin", "", &pool).await?;
+        crate::db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "admin-secret".into(),
+            vec![Role::Admin],
+            &pool,
+        )
+        .await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(test_conf()))
+                .app_data(Data::new(pool))
+                .service(scope("/place-comments").service(super::get_quote)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .insert_header((header::AUTHORIZATION, "Bearer admin-secret"))
+            .uri("/place-comments/quote")
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res["quote_sat"], 1);
+        assert_eq!(res["admin_quote_sat"], 1);
+        Ok(())
+    }
+
+    #[test]
+    async fn comment_price_uses_admin_price_only_for_admins() {
+        let conf = test_conf();
+        assert_eq!(super::comment_price_sat(&conf, false), 500);
+        assert_eq!(super::comment_price_sat(&conf, true), 1);
+    }
 
     #[derive(serde::Deserialize)]
     pub struct PostArgs {

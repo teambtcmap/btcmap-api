@@ -10,6 +10,7 @@ pub const TABLE_NAME: &str = "conf";
 #[strum(serialize_all = "snake_case")]
 pub enum Columns {
     PaywallAddElementCommentPriceSat,
+    PaywallAddElementCommentAdminPriceSat,
     BoostElementPrices,
     LnbitsInvoiceKey,
     GiteaApiKey,
@@ -30,6 +31,7 @@ pub struct BoostPrice {
 #[derive(Clone, Default)]
 pub struct Conf {
     pub paywall_add_element_comment_price_sat: i64,
+    pub paywall_add_element_comment_admin_price_sat: i64,
     pub boost_element_prices: Vec<BoostPrice>,
     pub lnbits_invoice_key: String,
     pub gitea_api_key: String,
@@ -46,6 +48,7 @@ impl Conf {
         PROJECTION.get_or_init(|| {
             [
                 Columns::PaywallAddElementCommentPriceSat,
+                Columns::PaywallAddElementCommentAdminPriceSat,
                 Columns::BoostElementPrices,
                 Columns::LnbitsInvoiceKey,
                 Columns::GiteaApiKey,
@@ -85,6 +88,8 @@ impl Conf {
             Ok(Self {
                 paywall_add_element_comment_price_sat: row
                     .get(Columns::PaywallAddElementCommentPriceSat.as_ref())?,
+                paywall_add_element_comment_admin_price_sat: row
+                    .get(Columns::PaywallAddElementCommentAdminPriceSat.as_ref())?,
                 boost_element_prices,
                 lnbits_invoice_key: row.get(Columns::LnbitsInvoiceKey.as_ref())?,
                 gitea_api_key: row.get(Columns::GiteaApiKey.as_ref())?,
