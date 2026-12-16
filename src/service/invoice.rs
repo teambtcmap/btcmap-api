@@ -199,10 +199,9 @@ pub async fn on_invoice_paid(
         }
         let id = id.parse::<i64>().unwrap_or(0);
         if *action == "publish" {
-            let comment = db::main::element_comment::queries::select_by_id(id, pool).await?;
+            let comment = db::main::element_comment::queries::publish(id, pool).await?;
             let element =
                 db::main::element::queries::select_by_id(comment.element_id, pool).await?;
-            db::main::element_comment::queries::set_deleted_at(id, None, pool).await?;
             service::comment::refresh_comment_count_tag(&element, pool).await?;
             let message = format!(
                 "{} https://btcmap.org/merchant/{}",
@@ -271,6 +270,58 @@ mod test {
     use actix_web::test;
     use serde_json::Value;
     use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
+
+    #[test]
+    async fn on_invoice_paid_publishes_pending_comment() -> Result<()> {
+        let pool = pool();
+        let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
+        let comment = db::main::element_comment::queries::insert_pending(
+            element.id,
+            "Paid comment",
+            None,
+            true,
+            &pool,
+        )
+        .await?;
+        assert!(comment.pending_payment);
+        assert!(comment.deleted_at.is_some());
+
+        let before = db::main::element_comment::queries::select_updated_since(
+            time::macros::datetime!(1970-01-01 00:00:00 UTC),
+            true,
+            None,
+            &pool,
+        )
+        .await?;
+        assert!(before.is_empty());
+
+        let invoice = db::main::invoice::queries::insert(
+            "src",
+            format!("element_comment:{}:publish", comment.id),
+            0,
+            "",
+            "",
+            db::main::invoice::schema::InvoiceStatus::Unpaid,
+            &pool,
+        )
+        .await?;
+        super::on_invoice_paid(&invoice, &pool, &None).await?;
+
+        let stored = db::main::element_comment::queries::select_by_id(comment.id, &pool).await?;
+        assert!(!stored.pending_payment);
+        assert!(stored.deleted_at.is_none());
+        let after = db::main::element_comment::queries::select_updated_since(
+            time::macros::datetime!(1970-01-01 00:00:00 UTC),
+            false,
+            None,
+            &pool,
+        )
+        .await?;
+        assert_eq!(after, vec![stored]);
+        let element = db::main::element::queries::select_by_id(element.id, &pool).await?;
+        assert_eq!(element.tags.get("comments"), Some(&Value::Number(1.into())));
+        Ok(())
+    }
 
     #[test]
     async fn on_invoice_paid_on_unboosted_element() -> Result<()> {

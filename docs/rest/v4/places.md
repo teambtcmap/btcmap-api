@@ -286,16 +286,20 @@ curl GET https://api.btcmap.org/v4/places/22923/comments
   {
     "id": 1044,
     "text": "Best burgers in Phuket! Paid in sats",
+    "anonymous": true,
     "created_at": "2025-01-06T15:14:03.8Z"
   },
   {
     "id": 1084,
     "text": "Visited and paid in sats",
+    "anonymous": false,
+    "user_id": 42,
     "created_at": "2025-01-12T11:03:50.83Z"
   },
   {
     "id": 1184,
     "text": "They have a nice neon Bitcoin sign",
+    "anonymous": true,
     "created_at": "2025-02-21T05:07:06.379Z"
   }
 ]

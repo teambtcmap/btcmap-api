@@ -414,8 +414,14 @@ mod test {
     async fn get_with_comments() -> Result<()> {
         let pool = pool();
         let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
-        let _comment =
-            db::main::element_comment::queries::insert(element.id, "Test comment", &pool).await?;
+        let _comment = db::main::element_comment::queries::insert(
+            element.id,
+            "Test comment",
+            None,
+            true,
+            &pool,
+        )
+        .await?;
 
         let app = test::init_service(
             App::new()
@@ -442,8 +448,14 @@ mod test {
         .await?;
         let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
 
-        let comment =
-            db::main::element_comment::queries::insert(element.id, "Older comment", &pool).await?;
+        let comment = db::main::element_comment::queries::insert(
+            element.id,
+            "Older comment",
+            None,
+            true,
+            &pool,
+        )
+        .await?;
 
         pool.get()
             .await?
@@ -568,8 +580,22 @@ mod test {
                 .await?;
         db::main::area_element::queries::insert(area.id, element_in_area.id, &pool).await?;
 
-        db::main::element_comment::queries::insert(element_in_area.id, "In area", &pool).await?;
-        db::main::element_comment::queries::insert(element_outside.id, "Outside", &pool).await?;
+        db::main::element_comment::queries::insert(
+            element_in_area.id,
+            "In area",
+            None,
+            true,
+            &pool,
+        )
+        .await?;
+        db::main::element_comment::queries::insert(
+            element_outside.id,
+            "Outside",
+            None,
+            true,
+            &pool,
+        )
+        .await?;
 
         let app = test::init_service(
             App::new()

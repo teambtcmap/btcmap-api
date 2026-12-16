@@ -9,7 +9,10 @@ pub const TABLE_NAME: &str = "element_comment";
 pub enum Columns {
     Id,
     ElementId,
+    UserId,
     Comment,
+    Anonymous,
+    PendingPayment,
     CreatedAt,
     UpdatedAt,
     DeletedAt,
@@ -19,7 +22,10 @@ pub enum Columns {
 pub struct ElementComment {
     pub id: i64,
     pub element_id: i64,
+    pub user_id: Option<i64>,
     pub comment: String,
+    pub anonymous: bool,
+    pub pending_payment: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
     pub deleted_at: Option<OffsetDateTime>,
@@ -32,7 +38,10 @@ impl ElementComment {
             [
                 Columns::Id,
                 Columns::ElementId,
+                Columns::UserId,
                 Columns::Comment,
+                Columns::Anonymous,
+                Columns::PendingPayment,
                 Columns::CreatedAt,
                 Columns::UpdatedAt,
                 Columns::DeletedAt,
@@ -49,7 +58,10 @@ impl ElementComment {
             Ok(ElementComment {
                 id: row.get(Columns::Id.as_ref())?,
                 element_id: row.get(Columns::ElementId.as_ref())?,
+                user_id: row.get(Columns::UserId.as_ref())?,
                 comment: row.get(Columns::Comment.as_ref())?,
+                anonymous: row.get(Columns::Anonymous.as_ref())?,
+                pending_payment: row.get(Columns::PendingPayment.as_ref())?,
                 created_at: row.get(Columns::CreatedAt.as_ref())?,
                 updated_at: row.get(Columns::UpdatedAt.as_ref())?,
                 deleted_at: row.get(Columns::DeletedAt.as_ref())?,

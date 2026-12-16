@@ -8,7 +8,7 @@ The latest and recommended version of the BTCMap API, offering improved performa
 - **[Auth](auth.md)** - Sign in with Nostr (NIP-98) to obtain a Bearer token, and sign out to revoke it.
 - **[Places](places.md)** - Fetch places.
 - **[Place Boosts](place-boosts.md)** - Fetch place boost quotes and submit boost intents.
-- **[Place Comments](place-comments.md)** - Fetch place comment quotes and submit comment intents.
+- **[Place Comments](place-comments.md)** - Fetch place comment quotes, submit comment intents, sync comments, list your own comments, update their anonymity, and moderate, search or restore them.
 - **[Place Images](place-images.md)** - Fetch photos attached to a place, upload new place photos as a signed-in user, list your own uploads, and delete them; admins and roots can list the most recent uploads across all places.
 - **[Place Issues](place-issues.md)** - Fetch issues for places within an area.
 - **[Place Reports](place-reports.md)** - File a report against an existing place as the `user` origin.

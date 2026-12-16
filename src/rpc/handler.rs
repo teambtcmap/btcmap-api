@@ -533,7 +533,12 @@ pub async fn handle(
         ),
         RpcMethod::AddElementComment => RpcResponse::from(
             req.id.clone(),
-            super::add_element_comment::run(params(req.params)?, &main_pool).await?,
+            super::add_element_comment::run(
+                params(req.params)?,
+                user.map(|user| user.id),
+                &main_pool,
+            )
+            .await?,
         ),
         RpcMethod::GenerateElementIssues => RpcResponse::from(
             req.id.clone(),

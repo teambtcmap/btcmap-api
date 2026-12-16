@@ -398,6 +398,11 @@ pub struct Comment {
     #[ts(type = "number")]
     pub id: i64,
     pub text: String,
+    pub anonymous: bool,
+    /// Present only for public comments posted by an authenticated user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub user_id: Option<i64>,
     #[serde(with = "time::serde::rfc3339")]
     #[ts(type = "string")]
     pub created_at: OffsetDateTime,
@@ -405,9 +410,12 @@ pub struct Comment {
 
 impl From<ElementComment> for Comment {
     fn from(val: ElementComment) -> Self {
+        let user_id = if val.anonymous { None } else { val.user_id };
         Comment {
             id: val.id,
             text: val.comment,
+            anonymous: val.anonymous,
+            user_id,
             created_at: val.created_at,
         }
     }

@@ -70,7 +70,9 @@ mod test {
         assert_eq!(0, count_res.previous_count);
         assert_eq!(0, count_res.current_count);
         assert!(!count_res.count_changed);
-        let comment = db::main::element_comment::queries::insert(element.id, "test", &pool).await?;
+        let comment =
+            db::main::element_comment::queries::insert(element.id, "test", None, true, &pool)
+                .await?;
         let count_res = super::refresh_comment_count_tag(&element, &pool).await?;
         assert_eq!(0, count_res.previous_count);
         assert_eq!(1, count_res.current_count);

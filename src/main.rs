@@ -235,8 +235,12 @@ async fn main() -> Result<()> {
                     .service(
                         scope("place-comments")
                             .service(rest::v4::place_comments::get)
+                            .service(rest::v4::place_comments::search)
                             .service(rest::v4::place_comments::get_quote)
                             .service(rest::v4::place_comments::get_by_id)
+                            .service(rest::v4::place_comments::patch)
+                            .service(rest::v4::place_comments::restore)
+                            .service(rest::v4::place_comments::delete)
                             .service(rest::v4::place_comments::post),
                     )
                     .service(
@@ -297,6 +301,7 @@ async fn main() -> Result<()> {
                             .service(rest::v4::place_images::get_me)
                             .service(rest::v4::events::get_me)
                             .service(rest::v4::notes::get_me)
+                            .service(rest::v4::place_comments::get_me)
                             .service(rest::v4::users::create_token),
                     ),
             )

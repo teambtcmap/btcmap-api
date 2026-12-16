@@ -16,6 +16,7 @@ This document describes the endpoints for interacting with users in REST API v4.
 - [Unlink Nostr Identity](#unlink-nostr-identity)
 - [List My Place Images](#list-my-place-images)
 - [List My Events](#list-my-events)
+- [List My Comments](#list-my-comments)
 
 ### Get Authenticated User
 
@@ -505,5 +506,29 @@ documentation for the response shape and errors.
 | Code | Description |
 |------|-------------|
 | 200  | Success - Returns the user's submitted events (possibly empty) |
+| 401  | Unauthorized - Missing or invalid token |
+| 500  | Internal Server Error - Database error |
+
+### List My Comments
+
+Returns all comments posted by the authenticated user, including anonymous
+ones. Supports `updated_since`, `limit` and `include_deleted` like the public
+comment sync endpoint. Comments awaiting payment confirmation are omitted.
+Requires a valid Bearer token.
+
+#### Example Request
+
+```bash
+curl https://api.btcmap.org/v4/users/me/comments \
+  -H "Authorization: Bearer <your-token>"
+```
+
+#### Response
+
+Returns an array of [place comment items](place-comments.md).
+
+| Code | Description |
+|------|-------------|
+| 200  | Success - Returns the user's comments (possibly empty) |
 | 401  | Unauthorized - Missing or invalid token |
 | 500  | Internal Server Error - Database error |

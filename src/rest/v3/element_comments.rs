@@ -1,6 +1,8 @@
 use crate::db;
 use crate::db::main::element_comment::schema::ElementComment;
 use crate::db::main::MainPool;
+use crate::rest::error::RestApiError;
+use crate::rest::error::RestResult;
 use crate::Error;
 use actix_web::get;
 use actix_web::web::Data;
@@ -85,8 +87,59 @@ pub async fn get(args: Query<GetArgs>, pool: Data<MainPool>) -> Result<Json<Vec<
 }
 
 #[get("{id}")]
-pub async fn get_by_id(id: Path<i64>, pool: Data<MainPool>) -> Result<Json<GetItem>, Error> {
-    db::main::element_comment::queries::select_by_id(*id, &pool)
+pub async fn get_by_id(id: Path<i64>, pool: Data<MainPool>) -> RestResult<GetItem> {
+    let comment = db::main::element_comment::queries::select_by_id(*id, &pool)
         .await
-        .map(Into::into)
+        .map_err(|e| match e {
+            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
+            _ => RestApiError::database(),
+        })?;
+    if comment.pending_payment {
+        return Err(RestApiError::not_found());
+    }
+    Ok(Json(comment.into()))
+}
+
+#[cfg(test)]
+mod test {
+    use crate::db;
+    use crate::service::overpass::OverpassElement;
+    use actix_web::http::StatusCode;
+    use actix_web::test;
+    use actix_web::test::TestRequest;
+    use actix_web::web::{scope, Data};
+    use actix_web::App;
+
+    #[test]
+    async fn get_by_id_hides_pending_comments() -> crate::Result<()> {
+        let pool = db::main::test::pool();
+        let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
+        let published =
+            db::main::element_comment::queries::insert(element.id, "public", None, true, &pool)
+                .await?;
+        let pending = db::main::element_comment::queries::insert_pending(
+            element.id, "pending", None, true, &pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/comments").service(super::get_by_id)),
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/comments/{}", pending.id))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        let req = TestRequest::get()
+            .uri(&format!("/comments/{}", published.id))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res["id"].as_i64(), Some(published.id));
+        Ok(())
+    }
 }

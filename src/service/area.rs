@@ -886,7 +886,9 @@ mod test {
     async fn get_comments() -> Result<()> {
         let pool = pool();
         let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
-        let comment = db::main::element_comment::queries::insert(element.id, "test", &pool).await?;
+        let comment =
+            db::main::element_comment::queries::insert(element.id, "test", None, true, &pool)
+                .await?;
         let area = db::main::area::queries::insert(Area::mock_tags(), &pool).await?;
         let _area_element =
             db::main::area_element::queries::insert(area.id, element.id, &pool).await?;
@@ -903,9 +905,11 @@ mod test {
         let linked = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
         let unlinked = db::main::element::queries::insert(OverpassElement::mock(2), &pool).await?;
         let linked_comment =
-            db::main::element_comment::queries::insert(linked.id, "kept", &pool).await?;
+            db::main::element_comment::queries::insert(linked.id, "kept", None, true, &pool)
+                .await?;
         let _unlinked_comment =
-            db::main::element_comment::queries::insert(unlinked.id, "hidden", &pool).await?;
+            db::main::element_comment::queries::insert(unlinked.id, "hidden", None, true, &pool)
+                .await?;
         let area = db::main::area::queries::insert(Area::mock_tags(), &pool).await?;
         let linked_ae = db::main::area_element::queries::insert(area.id, linked.id, &pool).await?;
         let _unlinked_ae =
