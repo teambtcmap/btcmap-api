@@ -21,6 +21,7 @@ pub mod place_submissions;
 pub mod places;
 pub mod search;
 pub mod top_editors;
+pub mod user_avatars;
 pub mod users;
 
 /// Tri-state JSON field for `PATCH` bodies: absent (`None`), explicit `null`

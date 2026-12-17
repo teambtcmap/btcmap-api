@@ -5,6 +5,9 @@ This document describes the endpoints for interacting with users in REST API v4.
 ## Available Endpoints
 
 - [Get Public User](#get-public-user)
+- [Get User Avatar](#get-user-avatar)
+- [Set My Avatar](#set-my-avatar)
+- [Delete My Avatar](#delete-my-avatar)
 - [Get Authenticated User](#get-authenticated-user)
 - [Create User](#create-user)
 - [Search Users](#search-users)
@@ -44,6 +47,118 @@ curl https://api.btcmap.org/v4/users/124
 |-------|------|-------------|
 | id    | Number | User ID |
 | name  | String | Username |
+
+### Get User Avatar
+
+Serves a user's profile picture as raw image bytes. Requires no
+authentication. Returns `404` if the user does not exist, is soft-deleted, or
+has not uploaded a profile picture. Uploaded avatars are restricted to PNG,
+JPEG and WebP.
+
+#### Example Request
+
+```bash
+curl -o avatar.png 'https://api.btcmap.org/v4/users/124/avatar'
+```
+
+#### Path Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| id | Number | **Required**. User ID. |
+
+#### Query Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| w | Integer | source width | Maximum output width in pixels. Must be greater than `0`. |
+| h | Integer | source height | Maximum output height in pixels. Must be greater than `0`. |
+
+Resizing behaves like [Get Area Image](areas.md#get-area-image): bounds are
+maximums, the image is never upscaled, and the original bytes are returned when
+they already fit.
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200 | Success - Returns the image bytes with the detected `Content-Type` |
+| 400 | Bad Request - `w` or `h` is `0` |
+| 404 | Not Found - Unknown/deleted user, or the user has no avatar |
+| 500 | Internal Server Error - Database error |
+
+### Set My Avatar
+
+Sets or replaces the authenticated user's profile picture. Requires a valid
+Bearer token. The image is validated like place photos: base64-encoded PNG,
+JPEG or WebP, at most 10 MB decoded and 20,000 px on either side. SVG is
+rejected. Uploading again replaces the previous picture.
+
+#### Example Request
+
+```bash
+curl -X PUT https://api.btcmap.org/v4/users/me/avatar \
+  -H "Authorization: Bearer <your-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"data_base64": "<base64-encoded image>"}'
+```
+
+#### Request Body
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| data_base64 | String | Yes | Base64-encoded raster image (PNG, JPEG or WebP). |
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200 | Success - Returns the stored avatar metadata |
+| 400 | Bad Request - Invalid base64, unsupported format, or image exceeds the size/dimension limits |
+| 401 | Unauthorized - Missing or invalid token |
+| 500 | Internal Server Error - Database error |
+
+##### Example Response (200 OK)
+
+```json
+{
+  "user_id": 124,
+  "width": 512,
+  "height": 512,
+  "size_bytes": 48213,
+  "created_at": "2026-12-17T10:00:00.000Z"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| user_id | Number | Owner of the avatar |
+| width | Number | Stored image width in pixels |
+| height | Number | Stored image height in pixels |
+| size_bytes | Number | Size of the stored bytes |
+| created_at | String | RFC 3339 timestamp of when this picture was stored |
+
+### Delete My Avatar
+
+Removes the authenticated user's profile picture. Requires a valid Bearer
+token. Subsequent [Get User Avatar](#get-user-avatar) requests return `404`.
+Deleting when no avatar is set returns `404`.
+
+#### Example Request
+
+```bash
+curl -X DELETE https://api.btcmap.org/v4/users/me/avatar \
+  -H "Authorization: Bearer <your-token>"
+```
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200 | Success - Returns the deleted avatar metadata (same shape as [Set My Avatar](#set-my-avatar)) |
+| 401 | Unauthorized - Missing or invalid token |
+| 404 | Not Found - No avatar is set |
+| 500 | Internal Server Error - Database error |
 
 ### Get Authenticated User
 

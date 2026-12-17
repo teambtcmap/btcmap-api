@@ -1,6 +1,7 @@
 pub mod area;
 pub mod og;
 pub mod place;
+pub mod user;
 
 use super::Migration;
 use crate::Result;
