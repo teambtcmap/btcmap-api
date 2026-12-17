@@ -42,6 +42,7 @@ pub async fn insert_with_status(
     submitted_by: Option<i64>,
     place_osm_id: Option<String>,
     description: Option<String>,
+    r#type: String,
     pool: &Pool,
 ) -> Result<Event> {
     pool.get()
@@ -59,6 +60,7 @@ pub async fn insert_with_status(
                 submitted_by,
                 place_osm_id.as_deref(),
                 description.as_deref(),
+                &r#type,
                 conn,
             )
         })
@@ -166,6 +168,7 @@ pub async fn update(
     ends_at: Option<Option<OffsetDateTime>>,
     place_osm_id: Option<Option<String>>,
     description: Option<Option<String>>,
+    r#type: Option<String>,
     pool: &Pool,
 ) -> Result<Event> {
     pool.get()
@@ -182,6 +185,7 @@ pub async fn update(
                 ends_at,
                 place_osm_id.as_ref().map(|it| it.as_deref()),
                 description.as_ref().map(|it| it.as_deref()),
+                r#type.as_deref(),
                 conn,
             )
         })
@@ -196,6 +200,13 @@ pub async fn set_deleted_at(
     pool.get()
         .await?
         .interact(move |conn| blocking_queries::set_deleted_at(id, deleted_at, conn))
+        .await?
+}
+
+pub async fn select_count_since(since: OffsetDateTime, pool: &Pool) -> Result<i64> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_count_since(since, conn))
         .await?
 }
 

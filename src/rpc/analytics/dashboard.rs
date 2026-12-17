@@ -2,6 +2,7 @@ use crate::db::log::request::queries as log_request_queries;
 use crate::db::log::sync::queries as log_sync_queries;
 use crate::db::log::LogPool;
 use crate::db::main::element_event::queries as element_event_queries;
+use crate::db::main::event::queries as event_queries;
 use crate::db::main::osm_sync_tip::queries as osm_sync_tip_queries;
 use crate::db::main::place_submission::queries as place_submission_queries;
 use crate::db::main::place_submission::schema::OriginSubmissionCounts;
@@ -29,6 +30,7 @@ pub struct Res {
     pub finished_at: OffsetDateTime,
     pub generation_time_ms: i64,
     pub places: PlaceStats,
+    pub events: PeriodCounts,
     pub imports: Vec<ImportOriginStats>,
     pub logs: LogStats,
     pub unique_ips_24h: PlatformUniqueIps24h,
@@ -205,6 +207,11 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
                 .await?,
         },
     };
+    let events = PeriodCounts {
+        d1: event_queries::select_count_since(d1, pool).await?,
+        d7: event_queries::select_count_since(d7, pool).await?,
+        d30: event_queries::select_count_since(d30, pool).await?,
+    };
     let imports = collect_imports(pool, d1, d7, d30).await?;
     let top_user_counts = log_request_queries::select_top_users(d1, log_pool).await?;
     let user_ids: Vec<i64> = top_user_counts.iter().map(|it| it.user_id).collect();
@@ -331,6 +338,7 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
         finished_at,
         generation_time_ms,
         places,
+        events,
         imports,
         logs,
         unique_ips_24h,
@@ -493,6 +501,9 @@ mod test {
         assert_eq!(0, res.places.deleted.d1);
         assert_eq!(0, res.places.deleted.d7);
         assert_eq!(0, res.places.deleted.d30);
+        assert_eq!(0, res.events.d1);
+        assert_eq!(0, res.events.d7);
+        assert_eq!(0, res.events.d30);
         assert!(res.imports.is_empty());
         assert_eq!(0, res.logs.requests.d1);
         assert_eq!(0, res.logs.requests.d7);
@@ -833,6 +844,50 @@ mod test {
         assert_eq!(0, res.places.deleted.d1);
         assert_eq!(0, res.places.deleted.d7);
         assert_eq!(0, res.places.deleted.d30);
+        Ok(())
+    }
+
+    #[test]
+    async fn counts_new_events_by_window() -> Result<()> {
+        let pool = pool();
+        let log_pool = log_pool();
+        let old = crate::db::main::event::queries::insert(
+            None,
+            1.0,
+            2.0,
+            "old".to_string(),
+            "website".to_string(),
+            time::macros::datetime!(2999-01-01 0:00 UTC),
+            None,
+            &pool,
+        )
+        .await?;
+        crate::db::main::event::queries::insert(
+            None,
+            1.0,
+            2.0,
+            "recent".to_string(),
+            "website".to_string(),
+            time::macros::datetime!(2999-01-01 0:00 UTC),
+            None,
+            &pool,
+        )
+        .await?;
+        pool.get()
+            .await?
+            .interact(move |conn| {
+                conn.execute(
+                    "UPDATE event SET created_at = '2020-01-01T00:00:00Z' WHERE id = ?1",
+                    rusqlite::params![old.id],
+                )
+            })
+            .await??;
+
+        let res = super::run(&pool, &log_pool).await?;
+
+        assert_eq!(1, res.events.d1);
+        assert_eq!(1, res.events.d7);
+        assert_eq!(1, res.events.d30);
         Ok(())
     }
 

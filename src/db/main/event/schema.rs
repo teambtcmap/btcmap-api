@@ -13,6 +13,9 @@ use time::OffsetDateTime;
 
 pub const TABLE: &str = "event";
 
+/// Category label stored when the caller does not supply one.
+pub const DEFAULT_TYPE: &str = "other";
+
 #[derive(strum::AsRefStr, strum::Display)]
 #[strum(serialize_all = "snake_case")]
 pub enum Columns {
@@ -25,6 +28,7 @@ pub enum Columns {
     StartsAt,
     EndsAt,
     Status,
+    Type,
     SubmittedBy,
     PlaceOsmId,
     Description,
@@ -100,6 +104,8 @@ pub struct Event {
     pub starts_at: OffsetDateTime,
     pub ends_at: Option<OffsetDateTime>,
     pub status: Status,
+    /// Free-form event category, e.g. `meetup` or `conference`.
+    pub r#type: String,
     pub submitted_by: Option<i64>,
     /// OpenStreetMap place in `<type>/<id>` form, e.g. `node/14385962692`.
     pub place_osm_id: Option<String>,
@@ -124,6 +130,7 @@ impl Event {
                 Columns::StartsAt,
                 Columns::EndsAt,
                 Columns::Status,
+                Columns::Type,
                 Columns::SubmittedBy,
                 Columns::PlaceOsmId,
                 Columns::Description,
@@ -150,6 +157,7 @@ impl Event {
                 starts_at: row.get(Columns::StartsAt.as_ref())?,
                 ends_at: row.get(Columns::EndsAt.as_ref())?,
                 status: row.get(Columns::Status.as_ref())?,
+                r#type: row.get(Columns::Type.as_ref())?,
                 submitted_by: row.get(Columns::SubmittedBy.as_ref())?,
                 place_osm_id: row.get(Columns::PlaceOsmId.as_ref())?,
                 description: row.get(Columns::Description.as_ref())?,

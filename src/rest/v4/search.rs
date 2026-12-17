@@ -5,7 +5,7 @@ use crate::db::main::event::queries::RankedEvent;
 use crate::db::main::MainPool;
 use crate::rest::error::RestResult as Res;
 use crate::rest::error::{RestApiError, RestApiErrorCode};
-use crate::rest::v4::events::{resolve_authors, with_author, Item};
+use crate::rest::v4::events::{resolve_authors, with_author, Author, Item};
 use crate::rest::v4::places::SearchedPlace;
 use actix_web::{get, web::Data, web::Json, web::Query};
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,76 @@ pub struct SearchedArea {
     pub icon: Option<String>,
 }
 
+/// Event row as embedded in a search result. The search response uses `type`
+/// as its result-kind discriminator (`area`, `place`, `event`), so the event's
+/// own category is exposed as `event_type` here instead of `type` to avoid a
+/// duplicate JSON key.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct SearchedEvent {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub lat: f64,
+    pub lon: f64,
+    pub name: String,
+    pub website: String,
+    /// Free-form event category, e.g. `meetup`, `conference` or `other`.
+    pub event_type: String,
+    /// Review state: `pending`, `live` or `rejected`.
+    pub status: String,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submitted_by: Option<Author>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_osm_id: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[ts(type = "string")]
+    #[serde(with = "time::serde::rfc3339")]
+    pub starts_at: time::OffsetDateTime,
+    #[ts(type = "string", optional)]
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ends_at: Option<time::OffsetDateTime>,
+    #[ts(type = "string", optional)]
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub updated_at: Option<time::OffsetDateTime>,
+    #[ts(type = "string", optional)]
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub deleted_at: Option<time::OffsetDateTime>,
+}
+
+impl From<Item> for SearchedEvent {
+    fn from(item: Item) -> Self {
+        SearchedEvent {
+            id: item.id,
+            lat: item.lat,
+            lon: item.lon,
+            name: item.name,
+            website: item.website,
+            event_type: item.r#type,
+            status: item.status,
+            submitted_by: item.submitted_by,
+            place_osm_id: item.place_osm_id,
+            description: item.description,
+            starts_at: item.starts_at,
+            ends_at: item.ends_at,
+            updated_at: item.updated_at,
+            deleted_at: item.deleted_at,
+        }
+    }
+}
+
 /// `SearchedPlace` is boxed because it is an order of magnitude larger than
 /// `SearchedArea`, and clippy's `large_enum_variant` would otherwise fire. The
 /// event variant reuses the `/v4/events` item so both endpoints return the same
@@ -69,7 +139,7 @@ pub struct SearchedArea {
 pub enum SearchResult {
     Area(SearchedArea),
     Place(Box<SearchedPlace>),
-    Event(Box<Item>),
+    Event(Box<SearchedEvent>),
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -250,7 +320,7 @@ pub async fn get(args: Query<SearchArgs>, pool: Data<MainPool>) -> Res<SearchRes
                 name_len: name.chars().count(),
                 name,
                 id,
-                result: SearchResult::Event(Box::new(with_author(&event, false, &authors))),
+                result: SearchResult::Event(Box::new(with_author(&event, false, &authors).into())),
             });
         }
     }
@@ -658,6 +728,7 @@ mod test {
         assert_eq!(1, res["results"].as_array().unwrap().len());
         let row = &res["results"][0];
         assert_eq!("event", row["type"]);
+        assert_eq!("other", row["event_type"]);
         assert_eq!("Bitcoin Meetup", row["name"]);
         assert_eq!(53.5, row["lat"]);
         assert_eq!(9.9, row["lon"]);

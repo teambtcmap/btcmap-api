@@ -53,6 +53,7 @@ switches to delta sync, described below.
 | `lon` | Float | Longitude of the event location. |
 | `name` | String | Name of the event. |
 | `website` | String | Website URL for the event. |
+| `type` | String | Free-form event category, e.g. `meetup`, `conference` or `other`. Defaults to `other` for existing and unspecified events. |
 | `status` | String | Review state: `pending`, `live` or `rejected`. All v4 event endpoints expose it, including batch, by-ID, by-area, search and area `upcoming_events`. New user submissions start as `pending`; privileged submissions are `live` immediately. |
 | `submitted_by` | Object (omitted when unknown) | `{ "id": 123, "name": "satoshi" }` — `id` and `name` of the user who submitted the event. Present for events submitted through `POST /v4/events`; omitted for older events and RPC-created ones. |
 | `place_osm_id` | String (omitted when unlinked) | OpenStreetMap place the event takes place at, in `<type>/<id>` form. `node/14385962692` maps to <https://www.openstreetmap.org/node/14385962692>. |
@@ -344,6 +345,7 @@ The event is attributed to the caller, so it can be tracked afterwards through
 | `area_id` | Integer | `123` | absent | Optional area to associate with the event. |
 | `place_osm_id` | String | `node/14385962692` | absent | Optional OpenStreetMap place the event takes place at, in `<type>/<id>` form (`node`, `way` or `relation` plus a positive integer id). |
 | `description` | String | `Weekly meetup, all welcome` | absent | Optional free-form description of the event. |
+| `type` | String | `meetup` | `other` | Optional free-form event category. Blank values fall back to `other`. |
 
 #### Responses
 
@@ -432,6 +434,7 @@ be edited and read as `404`.
 | `area_id` | Integer or `null` | `123` | Associates the event with an area; `null` clears the association. |
 | `place_osm_id` | String or `null` | `node/14385962692` | Links the event to an OpenStreetMap place in `<type>/<id>` form (`node`, `way` or `relation` plus a positive integer id); `null` clears the link. |
 | `description` | String or `null` | `Weekly meetup, all welcome` | Sets the free-form description; `null` clears it. |
+| `type` | String | `meetup` | Sets the free-form event category. Omit to keep the current value; a blank value falls back to `other`. |
 
 #### Responses
 

@@ -95,9 +95,11 @@ Every result carries a `type` discriminator.
 `verified_at`, `osm_id`, `phone`, `website`, `localized_name` and friends.
 
 `type: "event"` — the same object returned by [`/v4/events`](events.md#get-list): `id`,
-`lat`, `lon`, `name`, `website`, `status`, optional `submitted_by` object
-(`{ id, name }`), `starts_at` and optional `ends_at`. Search only surfaces
-`live` events, so `pending` and `rejected` submissions never appear in results.
+`lat`, `lon`, `name`, `website`, `event_type` (the event's free-form category,
+renamed from `type` because search already uses `type` as its result-kind
+discriminator), `status`, optional `submitted_by` object (`{ id, name }`),
+`starts_at` and optional `ends_at`. Search only surfaces `live` events, so
+`pending` and `rejected` submissions never appear in results.
 
 ## Notes
 

@@ -33,6 +33,7 @@ pub fn insert(
         None,
         None,
         None,
+        schema::DEFAULT_TYPE,
         conn,
     )
 }
@@ -54,12 +55,13 @@ pub fn insert_with_status(
     submitted_by: Option<i64>,
     place_osm_id: Option<&str>,
     description: Option<&str>,
+    r#type: &str,
     conn: &Connection,
 ) -> Result<Event> {
     let sql = format!(
         r#"
-            INSERT INTO {TABLE} ({AreaId}, {Lat}, {Lon}, {Name}, {Website}, {StartsAt}, {EndsAt}, {Status}, {SubmittedBy}, {PlaceOsmId}, {Description})
-            VALUES (:area_id, :lat, :lon, :name, :website, :starts_at, :ends_at, :status, :submitted_by, :place_osm_id, :description)
+            INSERT INTO {TABLE} ({AreaId}, {Lat}, {Lon}, {Name}, {Website}, {StartsAt}, {EndsAt}, {Status}, {Type}, {SubmittedBy}, {PlaceOsmId}, {Description})
+            VALUES (:area_id, :lat, :lon, :name, :website, :starts_at, :ends_at, :status, :type, :submitted_by, :place_osm_id, :description)
             RETURNING {projection}
         "#,
         projection = Event::projection(),
@@ -73,6 +75,7 @@ pub fn insert_with_status(
         ":starts_at": starts_at,
         ":ends_at": ends_at,
         ":status": status,
+        ":type": r#type,
         ":submitted_by": submitted_by,
         ":place_osm_id": place_osm_id,
         ":description": description,
@@ -107,6 +110,7 @@ pub fn update(
     ends_at: Option<Option<OffsetDateTime>>,
     place_osm_id: Option<Option<&str>>,
     description: Option<Option<&str>>,
+    r#type: Option<&str>,
     conn: &Connection,
 ) -> Result<Event> {
     let mut sets: Vec<String> = Vec::new();
@@ -147,6 +151,10 @@ pub fn update(
     if let Some(v) = &description {
         sets.push(format!("{Description} = :description"));
         sql_params.push((":description", v));
+    }
+    if let Some(v) = &r#type {
+        sets.push(format!("{Type} = :type"));
+        sql_params.push((":type", v));
     }
 
     if sets.is_empty() {
@@ -478,6 +486,20 @@ pub fn set_deleted_at(
     }
 }
 
+/// Number of event rows created at or after `since`. Used by the infra
+/// dashboard's new-event counters.
+pub fn select_count_since(since: OffsetDateTime, conn: &Connection) -> Result<i64> {
+    let sql = format!(
+        r#"
+            SELECT COUNT(*)
+            FROM {TABLE}
+            WHERE {CreatedAt} >= ?1
+        "#,
+    );
+    conn.query_row(&sql, params![since.format(&Rfc3339)?], |row| row.get(0))
+        .map_err(Into::into)
+}
+
 pub fn set_status(id: i64, status: schema::Status, conn: &Connection) -> Result<Event> {
     let sql = format!(
         r#"
@@ -499,7 +521,11 @@ pub fn set_status(id: i64, status: schema::Status, conn: &Connection) -> Result<
 #[cfg(test)]
 mod test {
     use crate::{
-        db::main::{area::schema::Area, event::schema::Status, test::conn},
+        db::main::{
+            area::schema::Area,
+            event::schema::{self, Status},
+            test::conn,
+        },
         Result,
     };
     use rusqlite::params;
@@ -542,6 +568,7 @@ mod test {
             Some(42),
             None,
             None,
+            "other",
             &conn,
         )?;
         assert_eq!(event.status, Status::Pending);
@@ -568,6 +595,7 @@ mod test {
             None,
             Some("node/14385962692"),
             None,
+            "other",
             &conn,
         )?;
         assert_eq!(event.place_osm_id.as_deref(), Some("node/14385962692"));
@@ -593,6 +621,7 @@ mod test {
             None,
             None,
             Some("Weekly meetup, all welcome"),
+            "other",
             &conn,
         )?;
         assert_eq!(
@@ -603,6 +632,50 @@ mod test {
             Some("Weekly meetup, all welcome".to_string()),
             super::select_by_id(event.id, &conn)?.description
         );
+        Ok(())
+    }
+
+    #[test]
+    fn insert_defaults_type_to_other() -> Result<()> {
+        let conn = conn();
+        let event = super::insert(
+            None,
+            1.23,
+            4.56,
+            "name",
+            "website",
+            OffsetDateTime::now_utc(),
+            None,
+            &conn,
+        )?;
+        assert_eq!(schema::DEFAULT_TYPE, event.r#type);
+        assert_eq!(
+            schema::DEFAULT_TYPE,
+            super::select_by_id(event.id, &conn)?.r#type
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn insert_with_status_persists_type() -> Result<()> {
+        let conn = conn();
+        let event = super::insert_with_status(
+            None,
+            1.23,
+            4.56,
+            "name",
+            "website",
+            OffsetDateTime::now_utc(),
+            None,
+            Status::Live,
+            None,
+            None,
+            None,
+            "conference",
+            &conn,
+        )?;
+        assert_eq!("conference", event.r#type);
+        assert_eq!("conference", super::select_by_id(event.id, &conn)?.r#type);
         Ok(())
     }
 
@@ -621,6 +694,7 @@ mod test {
             Some(7),
             None,
             None,
+            "other",
             &conn,
         )?;
         super::insert_with_status(
@@ -635,6 +709,7 @@ mod test {
             Some(8),
             None,
             None,
+            "other",
             &conn,
         )?;
         super::insert(
@@ -668,6 +743,7 @@ mod test {
             Some(7),
             None,
             None,
+            "other",
             &conn,
         )?;
         super::set_deleted_at(event.id, Some(OffsetDateTime::now_utc()), &conn)?;
@@ -722,6 +798,7 @@ mod test {
             Some(None),
             None,
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.id, event.id);
@@ -759,6 +836,7 @@ mod test {
             None,
             None,
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.id, event.id);
@@ -788,7 +866,7 @@ mod test {
         let original_updated_at = event.updated_at;
         std::thread::sleep(std::time::Duration::from_millis(10));
         let returned = super::update(
-            event.id, None, None, None, None, None, None, None, None, None, &conn,
+            event.id, None, None, None, None, None, None, None, None, None, None, &conn,
         )?;
         assert_eq!(returned.id, event.id);
         assert_eq!(returned.name, "name");
@@ -826,6 +904,7 @@ mod test {
             None,
             None,
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.area_id, Some(area.id));
@@ -833,6 +912,7 @@ mod test {
         let updated = super::update(
             event.id,
             Some(None),
+            None,
             None,
             None,
             None,
@@ -863,6 +943,7 @@ mod test {
             None,
             Some("node/14385962692"),
             None,
+            "other",
             &conn,
         )?;
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -878,6 +959,7 @@ mod test {
             None,
             Some(Some("way/42")),
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.place_osm_id.as_deref(), Some("way/42"));
@@ -888,7 +970,7 @@ mod test {
 
         // Omitted field leaves the link untouched.
         let updated = super::update(
-            event.id, None, None, None, None, None, None, None, None, None, &conn,
+            event.id, None, None, None, None, None, None, None, None, None, None, &conn,
         )?;
         assert_eq!(updated.place_osm_id.as_deref(), Some("way/42"));
 
@@ -903,6 +985,7 @@ mod test {
             None,
             None,
             Some(None),
+            None,
             None,
             &conn,
         )?;
@@ -925,6 +1008,7 @@ mod test {
             None,
             None,
             Some("old description"),
+            "other",
             &conn,
         )?;
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -940,6 +1024,7 @@ mod test {
             None,
             None,
             Some(Some("new description")),
+            None,
             &conn,
         )?;
         assert_eq!(updated.description.as_deref(), Some("new description"));
@@ -960,6 +1045,7 @@ mod test {
             None,
             None,
             Some(None),
+            None,
             &conn,
         )?;
         assert_eq!(None, updated.description);
@@ -967,10 +1053,92 @@ mod test {
     }
 
     #[test]
+    fn update_type_and_bump_updated_at() -> Result<()> {
+        let conn = conn();
+        let event = super::insert(
+            None,
+            1.23,
+            4.56,
+            "name",
+            "website",
+            OffsetDateTime::now_utc(),
+            None,
+            &conn,
+        )?;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        let updated = super::update(
+            event.id,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("meetup"),
+            &conn,
+        )?;
+        assert_eq!("meetup", updated.r#type);
+        assert!(
+            updated.updated_at > event.updated_at,
+            "editing the type must bump updated_at for delta sync"
+        );
+
+        // Omitted type leaves the current value untouched.
+        let updated = super::update(
+            event.id, None, None, None, None, None, None, None, None, None, None, &conn,
+        )?;
+        assert_eq!("meetup", updated.r#type);
+        Ok(())
+    }
+
+    #[test]
+    fn select_count_since_counts_new_events() -> Result<()> {
+        let conn = conn();
+        let old = super::insert(
+            None,
+            1.0,
+            1.0,
+            "old",
+            "website",
+            OffsetDateTime::now_utc(),
+            None,
+            &conn,
+        )?;
+        conn.execute(
+            "UPDATE event SET created_at = '2020-01-01T00:00:00Z' WHERE id = ?1",
+            params![old.id],
+        )?;
+        super::insert(
+            None,
+            2.0,
+            2.0,
+            "recent",
+            "website",
+            OffsetDateTime::now_utc(),
+            None,
+            &conn,
+        )?;
+
+        assert_eq!(
+            1,
+            super::select_count_since(datetime!(2026-01-01 00:00 UTC), &conn)?
+        );
+        assert_eq!(
+            2,
+            super::select_count_since(datetime!(2019-01-01 00:00 UTC), &conn)?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn update_missing_row() {
         let conn = conn();
         let res = super::update(
-            999, None, None, None, None, None, None, None, None, None, &conn,
+            999, None, None, None, None, None, None, None, None, None, None, &conn,
         );
         assert!(res.is_err());
     }
@@ -1467,6 +1635,7 @@ mod test {
             None,
             None,
             None,
+            "other",
             &conn,
         )?;
         set_updated_at(
@@ -1535,6 +1704,7 @@ mod test {
             None,
             None,
             None,
+            "other",
             &conn,
         )?;
 
@@ -1559,6 +1729,7 @@ mod test {
             None,
             None,
             None,
+            "other",
             &conn,
         )?;
         super::insert_with_status(
@@ -1573,6 +1744,7 @@ mod test {
             None,
             None,
             None,
+            "other",
             &conn,
         )?;
 

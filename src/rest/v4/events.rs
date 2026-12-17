@@ -53,6 +53,8 @@ pub struct Item {
     pub lon: f64,
     pub name: String,
     pub website: String,
+    /// Free-form event category, e.g. `meetup`, `conference` or `other`.
+    pub r#type: String,
     /// Review state: `pending`, `live` or `rejected`. All v4 event responses
     /// expose it so clients can badge unreviewed submissions.
     pub status: String,
@@ -109,6 +111,7 @@ impl From<Event> for Item {
             lon: val.lon,
             name: val.name,
             website: val.website,
+            r#type: val.r#type,
             status: val.status.to_string(),
             submitted_by: None,
             place_osm_id: val.place_osm_id,
@@ -467,6 +470,21 @@ pub struct PostArgs {
     #[serde(default)]
     #[ts(optional)]
     pub description: Option<String>,
+    /// Free-form event category. Defaults to `other` when omitted or blank.
+    #[serde(default)]
+    #[ts(optional)]
+    pub r#type: Option<String>,
+}
+
+/// Normalise a free-form event category, falling back to `other` when omitted
+/// or blank.
+fn normalize_event_type(raw: Option<&str>) -> String {
+    let trimmed = raw.map(str::trim).unwrap_or_default();
+    if trimmed.is_empty() {
+        crate::db::main::event::schema::DEFAULT_TYPE.to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// `POST /v4/events`
@@ -534,6 +552,7 @@ pub async fn post(auth: Auth, args: Json<PostArgs>, pool: Data<MainPool>) -> Res
         Some(user.id),
         args.place_osm_id.clone(),
         args.description.clone(),
+        normalize_event_type(args.r#type.as_deref()),
         &pool,
     )
     .await
@@ -673,6 +692,11 @@ pub struct PatchArgs {
     #[serde(default)]
     #[ts(optional, type = "string | null")]
     pub description: Nullable<String>,
+    /// Free-form event category. Omit to keep the current value; a blank
+    /// value falls back to `other`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub r#type: Option<String>,
 }
 
 /// `PATCH /v4/events/{id}`
@@ -764,6 +788,7 @@ pub async fn patch(
         ends_at,
         args.place_osm_id.0,
         args.description.0,
+        args.r#type.map(|it| normalize_event_type(Some(&it))),
         &pool,
     )
     .await
@@ -1151,6 +1176,7 @@ mod test {
             None,
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -1614,6 +1640,7 @@ mod test {
             None,
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -1647,6 +1674,7 @@ mod test {
             None,
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -1711,6 +1739,7 @@ mod test {
             .to_request();
         let res: JsonObject = test::call_and_read_body_json(&app, req).await;
         assert_eq!("pending", res["status"].as_str().unwrap());
+        assert_eq!("other", res["type"].as_str().unwrap());
         assert!(res["submitted_by"]["id"].is_i64());
         assert_eq!("tester", res["submitted_by"]["name"].as_str().unwrap());
         let stored =
@@ -1719,6 +1748,53 @@ mod test {
             crate::db::main::event::schema::Status::Pending,
             stored.status
         );
+        Ok(())
+    }
+
+    #[test]
+    async fn post_persists_type() -> Result<()> {
+        let pool = pool();
+        let secret = seed_user_with_token(&[Role::User], &[], &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/events").service(super::post)),
+        )
+        .await;
+        let mut body = post_body(1.0, 2.0, "2999-01-01T00:00:00Z");
+        body["type"] = serde_json::json!("conference");
+        let req = TestRequest::post()
+            .uri("/events")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {secret}")))
+            .set_json(body)
+            .to_request();
+        let res: JsonObject = test::call_and_read_body_json(&app, req).await;
+        assert_eq!("conference", res["type"].as_str().unwrap());
+        let stored =
+            db::main::event::queries::select_by_id(res["id"].as_i64().unwrap(), &pool).await?;
+        assert_eq!("conference", stored.r#type);
+        Ok(())
+    }
+
+    #[test]
+    async fn post_defaults_blank_type_to_other() -> Result<()> {
+        let pool = pool();
+        let secret = seed_user_with_token(&[Role::User], &[], &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/events").service(super::post)),
+        )
+        .await;
+        let mut body = post_body(1.0, 2.0, "2999-01-01T00:00:00Z");
+        body["type"] = serde_json::json!("   ");
+        let req = TestRequest::post()
+            .uri("/events")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {secret}")))
+            .set_json(body)
+            .to_request();
+        let res: JsonObject = test::call_and_read_body_json(&app, req).await;
+        assert_eq!("other", res["type"].as_str().unwrap());
         Ok(())
     }
 
@@ -1841,6 +1917,7 @@ mod test {
             Some(owner_id),
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -1856,6 +1933,7 @@ mod test {
             Some(owner_id),
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -1871,6 +1949,7 @@ mod test {
             Some(owner_id + 1),
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -2156,6 +2235,7 @@ mod test {
             None,
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -2246,6 +2326,7 @@ mod test {
             None,
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -2278,6 +2359,7 @@ mod test {
             Some(owner_id),
             None,
             None,
+            "other".to_string(),
             pool,
         )
         .await?;
@@ -2375,6 +2457,7 @@ mod test {
             Some(owner_id),
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -2411,6 +2494,7 @@ mod test {
             Some(owner_id),
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
@@ -2646,6 +2730,38 @@ mod test {
         assert_eq!("https://example.org", res["website"].as_str().unwrap());
         // Omitted fields stay untouched.
         assert_eq!("name", res["name"].as_str().unwrap());
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_sets_type_and_keeps_it_when_omitted() -> Result<()> {
+        let pool = pool();
+        let secret = seed_user_with_token(&[Role::Admin], &[], &pool).await?;
+        let event_id = insert_future_event(&pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/events").service(super::patch)),
+        )
+        .await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/events/{event_id}"))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {secret}")))
+            .set_json(serde_json::json!({ "type": "meetup" }))
+            .to_request();
+        let res: JsonObject = test::call_and_read_body_json(&app, req).await;
+        assert_eq!("meetup", res["type"].as_str().unwrap());
+        let stored = db::main::event::queries::select_by_id(event_id, &pool).await?;
+        assert_eq!("meetup", stored.r#type);
+
+        let req = TestRequest::patch()
+            .uri(&format!("/events/{event_id}"))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {secret}")))
+            .set_json(serde_json::json!({ "name": "renamed" }))
+            .to_request();
+        let res: JsonObject = test::call_and_read_body_json(&app, req).await;
+        assert_eq!("meetup", res["type"].as_str().unwrap());
         Ok(())
     }
 
@@ -3041,6 +3157,7 @@ mod test {
             None,
             None,
             None,
+            "other".to_string(),
             &pool,
         )
         .await?;
