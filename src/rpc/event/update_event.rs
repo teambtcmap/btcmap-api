@@ -159,6 +159,7 @@ mod test {
         User {
             id: 1,
             name: "em".into(),
+            display_name: None,
             password: String::new(),
             roles: vec![Role::EventManager],
             saved_places: vec![],

@@ -12,6 +12,7 @@ pub const TABLE_NAME: &str = "user";
 pub enum Columns {
     Id,
     Name,
+    DisplayName,
     Password,
     Roles,
     SavedPlaces,
@@ -27,6 +28,7 @@ pub enum Columns {
 pub struct User {
     pub id: i64,
     pub name: String,
+    pub display_name: Option<String>,
     pub password: String,
     pub roles: Vec<Role>,
     pub saved_places: Vec<i64>,
@@ -71,6 +73,7 @@ impl User {
             [
                 Columns::Id,
                 Columns::Name,
+                Columns::DisplayName,
                 Columns::Password,
                 Columns::Roles,
                 Columns::SavedPlaces,
@@ -93,6 +96,7 @@ impl User {
             Ok(User {
                 id: row.get(Columns::Id.as_ref())?,
                 name: row.get(Columns::Name.as_ref())?,
+                display_name: row.get(Columns::DisplayName.as_ref())?,
                 password: row.get(Columns::Password.as_ref())?,
                 roles: Self::parse_roles(row.get(Columns::Roles.as_ref())?),
                 saved_places: Self::parse_saved_items(row.get(Columns::SavedPlaces.as_ref())?),

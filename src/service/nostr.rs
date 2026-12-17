@@ -29,7 +29,7 @@ pub fn profile_name(profile: &serde_json::Value, signer: &PublicKey) -> Option<S
 /// zero-width spaces, ...) are dropped, and the result is capped. The
 /// zero-width joiner and non-joiner stay: emoji sequences and some scripts
 /// need them.
-fn clean_name(name: &str) -> String {
+pub fn clean_name(name: &str) -> String {
     let visible: String = name
         .chars()
         .filter(|c| c.is_whitespace() || !(c.is_control() || is_invisible_format(*c)))

@@ -222,6 +222,23 @@ pub fn set_name(id: i64, name: &str, conn: &Connection) -> Result<User> {
     Ok(user)
 }
 
+pub fn set_display_name(id: i64, display_name: Option<String>, conn: &Connection) -> Result<User> {
+    conn.query_row(
+        &format!(
+            r#"
+                UPDATE {TABLE}
+                SET {DisplayName} = ?1
+                WHERE {Id} = ?2
+                RETURNING {projection}
+            "#,
+            projection = User::projection(),
+        ),
+        params![display_name, id],
+        User::mapper(),
+    )
+    .map_err(Into::into)
+}
+
 pub fn set_roles(admin_id: i64, roles: &[Role], conn: &Connection) -> Result<User> {
     let roles: Vec<String> = roles.iter().map(|role| role.to_string()).collect();
     conn.query_row(
@@ -563,6 +580,18 @@ mod test {
         super::set_npub(admin_id, Some(npub_value.to_string()), &conn)?;
         let res_admin = super::select_by_npub(npub_value, &conn)?;
         assert_eq!(admin_id, res_admin.unwrap().id);
+        Ok(())
+    }
+
+    #[test]
+    fn set_display_name() -> Result<()> {
+        let conn = conn();
+        let user = super::insert("name", "pwd", &conn)?;
+        assert_eq!(user.display_name, None);
+        let updated = super::set_display_name(user.id, Some("Alice".into()), &conn)?;
+        assert_eq!(updated.display_name.as_deref(), Some("Alice"));
+        let cleared = super::set_display_name(user.id, None, &conn)?;
+        assert_eq!(cleared.display_name, None);
         Ok(())
     }
 

@@ -62,6 +62,7 @@ mod test {
         User {
             id,
             name: format!("user_{id}"),
+            display_name: None,
             password: String::new(),
             roles: vec![Role::User],
             saved_places: vec![],

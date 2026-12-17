@@ -35,6 +35,7 @@ mod test {
         let user = User {
             id: 1,
             name: "Test User".to_string(),
+            display_name: None,
             password: "".to_string(),
             roles: vec![Role::Admin, Role::User],
             saved_places: vec![],
@@ -62,6 +63,7 @@ mod test {
         let user = User {
             id: 1,
             name: "".into(),
+            display_name: None,
             password: "".to_string(),
             roles: vec![Role::Admin, Role::User],
             saved_places: vec![],
@@ -83,6 +85,7 @@ mod test {
         let user = User {
             id: 1,
             name: "".into(),
+            display_name: None,
             password: "".to_string(),
             roles: vec![],
             saved_places: vec![],
@@ -104,6 +107,7 @@ mod test {
         let user = User {
             id: 1,
             name: "".into(),
+            display_name: None,
             password: "".to_string(),
             roles: vec![],
             saved_places: vec![],
@@ -126,6 +130,7 @@ mod test {
         let user = User {
             id: 1,
             name: "".into(),
+            display_name: None,
             password: "".into(),
             roles: vec![],
             saved_places: vec![],

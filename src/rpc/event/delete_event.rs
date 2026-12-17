@@ -43,6 +43,7 @@ mod test {
         crate::db::main::user::schema::User {
             id: 1,
             name: "em".into(),
+            display_name: None,
             password: String::new(),
             roles: vec![crate::db::main::user::schema::Role::EventManager],
             saved_places: vec![],

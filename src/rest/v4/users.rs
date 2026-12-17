@@ -6,6 +6,7 @@ use crate::rest::error::RestApiError;
 use crate::rest::nostr_auth::NostrProof;
 use crate::rest::v4::nostr::GENERATED_NAME_ATTEMPTS;
 use crate::rest::v4::top_editors::validate_limit;
+use crate::rest::v4::Nullable;
 use crate::service;
 use crate::Error;
 use actix_web::delete;
@@ -51,6 +52,8 @@ pub struct MeResponse {
     #[ts(type = "number")]
     pub id: i64,
     pub name: String,
+    /// Optional display name shown publicly; `null` falls back to `name`.
+    pub display_name: Option<String>,
     pub roles: Vec<Role>,
     pub saved_places: Vec<SavedPlace>,
     pub saved_areas: Vec<SavedArea>,
@@ -68,6 +71,7 @@ impl From<&User> for MeResponse {
         MeResponse {
             id: user.id,
             name: user.name.clone(),
+            display_name: user.display_name.clone(),
             roles: user.roles.clone(),
             saved_places: vec![],
             saved_areas: vec![],
@@ -101,6 +105,7 @@ pub async fn me(auth: Auth, pool: Data<MainPool>) -> Result<Json<MeResponse>, Re
     Ok(Json(MeResponse {
         id: user.id,
         name: user.name,
+        display_name: user.display_name,
         roles: user.roles,
         saved_places,
         saved_areas,
@@ -183,6 +188,8 @@ pub struct UserSearchResult {
     #[ts(type = "number")]
     pub id: i64,
     pub name: String,
+    /// Optional display name shown publicly; `null` falls back to `name`.
+    pub display_name: Option<String>,
     pub roles: Vec<Role>,
     #[ts(type = "string")]
     pub created_at: String,
@@ -200,6 +207,7 @@ impl From<User> for UserSearchResult {
         UserSearchResult {
             id: user.id,
             name: user.name,
+            display_name: user.display_name,
             roles: user.roles,
             created_at: user.created_at,
             geofence: user.geofence,
@@ -214,6 +222,8 @@ pub struct PublicUser {
     #[ts(type = "number")]
     pub id: i64,
     pub name: String,
+    /// Optional display name shown publicly; `null` falls back to `name`.
+    pub display_name: Option<String>,
 }
 
 /// `GET /v4/users/{id}`
@@ -237,6 +247,7 @@ pub async fn get_by_id(
     Ok(Json(PublicUser {
         id: user.id,
         name: user.name,
+        display_name: user.display_name,
     }))
 }
 
@@ -277,6 +288,11 @@ pub struct PatchUserArgs {
     #[serde(default)]
     #[ts(optional, type = "Array<number>")]
     pub geofence: Option<Vec<i64>>,
+    /// Display name shown publicly. `null` clears it (falling back to the
+    /// username); omit to leave it untouched.
+    #[serde(default)]
+    #[ts(optional, type = "string | null")]
+    pub display_name: Nullable<String>,
 }
 
 /// Roles an admin is allowed to grant/revoke. Everything else must stay as-is.
@@ -287,6 +303,7 @@ const ADMIN_MANAGED_ROLES: [Role; 2] = [Role::EventManager, Role::AreaManager];
 struct AuthorizedUpdate {
     roles: Option<Vec<Role>>,
     geofence: Option<Vec<i64>>,
+    display_name: Option<Option<String>>,
 }
 
 fn same_role_set(a: &[Role], b: &[Role]) -> bool {
@@ -303,23 +320,27 @@ fn only_admin_managed_roles_differ(existing: &[Role], requested: &[Role]) -> boo
         .all(|role| existing.contains(role) == requested.contains(role))
 }
 
-/// Applies the role/geofence update policy for a root or admin caller.
+/// Applies the display-name/role/geofence update policy for root, admin, and
+/// regular callers.
 ///
-/// - Root: may update any non-root user's roles (up to, but never `root`) and
-///   geofence; may update its own geofence but never its own roles; may not
-///   touch another root at all.
-/// - Admin: may add/remove `event_manager` / `area_manager` for non-admin,
-///   non-root users, and may set the geofence of any target except another
-///   admin or a root (their own included). Admins can never change their own
-///   roles.
+/// - Root: may update any non-root user's display name, roles (up to, but
+///   never `root`) and geofence; may update its own display name and geofence
+///   but never its own roles; may not touch another root at all.
+/// - Admin: may update the display name of any non-root, non-admin user, may
+///   add/remove `event_manager` / `area_manager` for non-admin, non-root
+///   users, and may set the geofence of any target except another admin or a
+///   root (their own included). Admins may update their own display name and
+///   geofence but can never change their own roles.
+/// - Regular user: may update only their own display name.
 fn authorize_update(
     caller_id: i64,
     caller_roles: &[Role],
     target: &User,
     roles: Option<Vec<Role>>,
     geofence: Option<Vec<i64>>,
+    display_name: Option<Option<String>>,
 ) -> Result<AuthorizedUpdate, RestApiError> {
-    if roles.is_none() && geofence.is_none() {
+    if roles.is_none() && geofence.is_none() && display_name.is_none() {
         return Err(RestApiError::invalid_input("Nothing to update"));
     }
 
@@ -345,7 +366,11 @@ fn authorize_update(
                 return Err(RestApiError::forbidden());
             }
         }
-        return Ok(AuthorizedUpdate { roles, geofence });
+        return Ok(AuthorizedUpdate {
+            roles,
+            geofence,
+            display_name,
+        });
     }
 
     if is_admin {
@@ -363,6 +388,7 @@ fn authorize_update(
             return Ok(AuthorizedUpdate {
                 roles: None,
                 geofence,
+                display_name,
             });
         }
         // Other admins are off-limits entirely.
@@ -374,7 +400,20 @@ fn authorize_update(
                 return Err(RestApiError::forbidden());
             }
         }
-        return Ok(AuthorizedUpdate { roles, geofence });
+        return Ok(AuthorizedUpdate {
+            roles,
+            geofence,
+            display_name,
+        });
+    }
+
+    // Regular users may update their own display name, but nothing else.
+    if is_self && display_name.is_some() && roles.is_none() && geofence.is_none() {
+        return Ok(AuthorizedUpdate {
+            roles: None,
+            geofence: None,
+            display_name,
+        });
     }
 
     Err(RestApiError::forbidden())
@@ -382,9 +421,11 @@ fn authorize_update(
 
 /// `PATCH /v4/users/{id}`
 ///
-/// Root/admin-only update of another user's roles and/or geofence. See
-/// [`authorize_update`] for the exact policy. Returns the updated user in the
-/// same shape as `GET /v4/users`.
+/// Partial update of a user's display name, roles and/or geofence. Root and
+/// admin callers can manage roles/geofence and other users' display names;
+/// regular users can update their own display name. See [`authorize_update`]
+/// for the exact policy. Returns the updated user in the same shape as
+/// `GET /v4/users`.
 #[patch("/{id}")]
 pub async fn patch(
     auth: Auth,
@@ -410,12 +451,25 @@ pub async fn patch(
         None => None,
     };
 
+    let display_name = match &args.display_name.0 {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(display_name)) => {
+            let display_name = crate::service::nostr::clean_name(display_name);
+            if display_name.is_empty() {
+                return Err(RestApiError::invalid_input("display_name cannot be empty"));
+            }
+            Some(Some(display_name))
+        }
+    };
+
     let authorized = authorize_update(
         caller.id,
         auth.effective_roles(),
         &target,
         roles,
         args.geofence.clone(),
+        display_name,
     )?;
 
     let mut updated = target;
@@ -426,6 +480,11 @@ pub async fn patch(
     }
     if let Some(geofence) = authorized.geofence {
         updated = db::main::user::queries::set_geofence(updated.id, &geofence, &pool)
+            .await
+            .map_err(|_| RestApiError::database())?;
+    }
+    if let Some(display_name) = authorized.display_name {
+        updated = db::main::user::queries::set_display_name(updated.id, display_name, &pool)
             .await
             .map_err(|_| RestApiError::database())?;
     }
@@ -697,6 +756,7 @@ pub async fn create_token(
         user: MeResponse {
             id: user.id,
             name: user.name,
+            display_name: user.display_name,
             roles: user.roles,
             saved_places,
             saved_areas,
@@ -1538,6 +1598,46 @@ mod test {
     }
 
     #[test]
+    async fn get_public_user_by_id_returns_display_name() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert("alice", "", &pool).await?;
+        db::main::user::queries::set_display_name(user.id, Some("Alice A.".into()), &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(get_by_id)),
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/users/{}", user.id))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res["name"].as_str(), Some("alice"));
+        assert_eq!(res["display_name"].as_str(), Some("Alice A."));
+        Ok(())
+    }
+
+    #[test]
+    async fn get_public_user_by_id_returns_null_display_name_by_default() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert("alice", "", &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(get_by_id)),
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/users/{}", user.id))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+        assert!(res["display_name"].is_null());
+        Ok(())
+    }
+
+    #[test]
     async fn get_public_user_by_id_returns_404_for_missing_user() -> Result<()> {
         let app = test::init_service(
             App::new()
@@ -1790,6 +1890,169 @@ mod test {
             .uri(&format!("/users/{}", user.id))
             .insert_header((header::AUTHORIZATION, "Bearer secret"))
             .set_json(json!({ "geofence": [1] }))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_root_sets_and_clears_display_name() -> Result<()> {
+        let pool = pool();
+        user_with_role_token("root", &[Role::Root], "root-secret", &pool).await?;
+        let bob = user_with_role_token("bob", &[Role::User], "b", &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{bob}"))
+            .insert_header((header::AUTHORIZATION, "Bearer root-secret"))
+            .set_json(json!({ "display_name": "Robert" }))
+            .to_request();
+        let res: UserSearchResult = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.display_name.as_deref(), Some("Robert"));
+
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{bob}"))
+            .insert_header((header::AUTHORIZATION, "Bearer root-secret"))
+            .set_json(json!({ "display_name": null }))
+            .to_request();
+        let res: UserSearchResult = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.display_name, None);
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_regular_user_can_set_own_display_name() -> Result<()> {
+        let pool = pool();
+        let user = user_with_token("regular", None, &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{}", user.id))
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .set_json(json!({ "display_name": "Regular Joe" }))
+            .to_request();
+        let res: UserSearchResult = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.display_name.as_deref(), Some("Regular Joe"));
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_regular_user_cannot_set_other_display_name() -> Result<()> {
+        let pool = pool();
+        user_with_token("regular", None, &pool).await?;
+        let other = user_with_role_token("other", &[Role::User], "o", &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{other}"))
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .set_json(json!({ "display_name": "Hacked" }))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_regular_user_cannot_combine_display_name_with_roles_or_geofence(
+    ) -> Result<()> {
+        let pool = pool();
+        let user = user_with_token("regular", None, &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        for body in [
+            json!({ "display_name": "Regular Joe", "roles": ["event_manager"] }),
+            json!({ "display_name": "Regular Joe", "geofence": [1] }),
+        ] {
+            let req = TestRequest::patch()
+                .uri(&format!("/users/{}", user.id))
+                .insert_header((header::AUTHORIZATION, "Bearer secret"))
+                .set_json(body)
+                .to_request();
+            let res = test::call_service(&app, req).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        }
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_rejects_empty_or_uncleanable_display_name() -> Result<()> {
+        let pool = pool();
+        let user = user_with_token("regular", None, &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        for body in [
+            json!({ "display_name": "" }),
+            json!({ "display_name": "   \n\t " }),
+            json!({ "display_name": "\u{200B}\u{202E}" }),
+        ] {
+            let req = TestRequest::patch()
+                .uri(&format!("/users/{}", user.id))
+                .insert_header((header::AUTHORIZATION, "Bearer secret"))
+                .set_json(body)
+                .to_request();
+            let res = test::call_service(&app, req).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        }
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_cleans_and_caps_display_name() -> Result<()> {
+        let pool = pool();
+        let user = user_with_token("regular", None, &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{}", user.id))
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .set_json(json!({ "display_name": "  Regular\n\tJoe\u{200B}  " }))
+            .to_request();
+        let res: UserSearchResult = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.display_name.as_deref(), Some("Regular Joe"));
+
+        let long = "a".repeat(150);
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{}", user.id))
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .set_json(json!({ "display_name": long }))
+            .to_request();
+        let res: UserSearchResult = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(
+            res.display_name.as_deref().map(|s| s.chars().count()),
+            Some(crate::service::nostr::PROFILE_NAME_MAX_CHARS)
+        );
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_admin_can_set_own_display_name() -> Result<()> {
+        let pool = pool();
+        let admin = user_with_role_token("admin", &[Role::Admin], "admin-secret", &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{admin}"))
+            .insert_header((header::AUTHORIZATION, "Bearer admin-secret"))
+            .set_json(json!({ "display_name": "The Admin" }))
+            .to_request();
+        let res: UserSearchResult = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.display_name.as_deref(), Some("The Admin"));
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_user_admin_cannot_set_other_admin_display_name() -> Result<()> {
+        let pool = pool();
+        user_with_role_token("admin_a", &[Role::Admin], "a-secret", &pool).await?;
+        let admin_b = user_with_role_token("admin_b", &[Role::Admin], "b-secret", &pool).await?;
+        let app = test::init_service(users_app(pool)).await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/users/{admin_b}"))
+            .insert_header((header::AUTHORIZATION, "Bearer a-secret"))
+            .set_json(json!({ "display_name": "Changed" }))
             .to_request();
         let res = test::call_service(&app, req).await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);

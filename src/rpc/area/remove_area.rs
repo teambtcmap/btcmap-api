@@ -58,6 +58,7 @@ mod test {
         User {
             id: 1,
             name: "am".into(),
+            display_name: None,
             password: String::new(),
             roles: vec![Role::AreaManager],
             saved_places: vec![],

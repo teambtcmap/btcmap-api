@@ -122,6 +122,7 @@ mod test {
         crate::db::main::user::schema::User {
             id: 42,
             name: "tester".into(),
+            display_name: None,
             password: String::new(),
             roles: vec![],
             saved_places: vec![],

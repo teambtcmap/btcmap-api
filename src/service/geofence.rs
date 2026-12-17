@@ -147,6 +147,7 @@ mod test {
         User {
             id: 1,
             name: "tester".into(),
+            display_name: None,
             password: String::new(),
             roles,
             saved_places: vec![],

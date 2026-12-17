@@ -39,7 +39,8 @@ curl https://api.btcmap.org/v4/users/124
 ```json
 {
   "id": 124,
-  "name": "natinfosec"
+  "name": "natinfosec",
+  "display_name": "Nati"
 }
 ```
 
@@ -47,6 +48,7 @@ curl https://api.btcmap.org/v4/users/124
 |-------|------|-------------|
 | id    | Number | User ID |
 | name  | String | Username |
+| display_name | String \| null | Optional public display name; `null` when unset |
 
 ### Get User Avatar
 
@@ -184,6 +186,7 @@ curl https://api.btcmap.org/v4/users/me \
 {
   "id": 123,
   "name": "satoshi",
+  "display_name": "Satoshi",
   "roles": ["user", "admin"],
   "saved_places": [{"id": 1, "name": "Bitcoin Cafe"}],
   "saved_areas": [{"id": 2, "name": "Downtown District"}],
@@ -196,6 +199,7 @@ curl https://api.btcmap.org/v4/users/me \
 |-------|------|-------------|
 | id    | Number | User ID |
 | name  | String | Username |
+| display_name | String \| null | Optional public display name; `null` when unset |
 | roles | Array  | List of user roles (e.g., "user", "admin", "root") |
 | saved_places | Array | List of saved places with `id` and `name` fields |
 | saved_areas | Array | List of saved areas with `id` and `name` fields |
@@ -287,6 +291,7 @@ curl 'https://api.btcmap.org/v4/users?query=na&limit=50' \
   {
     "id": 124,
     "name": "natinfosec",
+    "display_name": "Nati",
     "roles": ["user"],
     "created_at": "2024-01-01T00:00:00Z",
     "geofence": [],
@@ -299,6 +304,7 @@ curl 'https://api.btcmap.org/v4/users?query=na&limit=50' \
 |-------|------|-------------|
 | id    | Number | User ID |
 | name  | String | Username |
+| display_name | String \| null | Optional public display name; `null` when unset |
 | roles | Array  | List of user roles |
 | created_at | String | RFC 3339 creation timestamp |
 | geofence | Array of Numbers | Area IDs the user is restricted to when acting as an event manager. Empty means unrestricted. |
@@ -306,12 +312,13 @@ curl 'https://api.btcmap.org/v4/users?query=na&limit=50' \
 
 ### Update User
 
-Root and admin only partial update of a user's `roles` and/or `geofence`. Both fields are optional; omitted fields are left unchanged. Returns the updated user in the same shape as [Search Users](#search-users).
+Partial update of a user's `display_name`, `roles` and/or `geofence`. All fields are optional; omitted fields are left unchanged. Returns the updated user in the same shape as [Search Users](#search-users).
 
-The applied policy:
+Users may update their own `display_name` through this endpoint. Updating `roles` or `geofence` (on any account, including one's own) remains restricted to root and admin callers:
 
-- **Root** may update the roles (up to, but never `root`) and geofence of any non-root user, and may update its own geofence, but may never change its own roles or touch another root.
-- **Admin** may add or remove `event_manager` / `area_manager` for non-admin, non-root users, and may set the geofence of any target that is not an admin or a root (including their own). Admins can never change their own roles.
+- **Root** may update the display name, roles (up to, but never `root`) and geofence of any non-root user, and may update its own display name and geofence, but may never change its own roles or touch another root.
+- **Admin** may update the display name of any non-root, non-admin user, may add or remove `event_manager` / `area_manager` for non-admin, non-root users, and may set the geofence of any target that is not an admin or a root (including their own). Admins may update their own display name and geofence but can never change their own roles.
+- **Regular users** may update only their own `display_name`.
 
 #### Example Request
 
@@ -319,13 +326,14 @@ The applied policy:
 curl -X PATCH https://api.btcmap.org/v4/users/124 \
   -H "Authorization: Bearer <your-token>" \
   -H "Content-Type: application/json" \
-  -d '{"roles": ["user", "event_manager"], "geofence": [3, 7]}'
+  -d '{"display_name": "Nati", "roles": ["user", "event_manager"], "geofence": [3, 7]}'
 ```
 
 #### Request Body
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| display_name | String \| null | No | Display name shown publicly. `null` clears it; omit to leave it untouched. |
 | roles | Array of Strings | No | Replacement role set. Omit to leave roles untouched. |
 | geofence | Array of Numbers | No | Replacement geofence (area IDs). Omit to leave the geofence untouched. |
 
@@ -346,6 +354,7 @@ curl -X PATCH https://api.btcmap.org/v4/users/124 \
 {
   "id": 124,
   "name": "natinfosec",
+  "display_name": "Nati",
   "roles": ["user", "event_manager"],
   "created_at": "2024-01-01T00:00:00Z",
   "geofence": [3, 7],
@@ -357,6 +366,7 @@ curl -X PATCH https://api.btcmap.org/v4/users/124 \
 |-------|------|-------------|
 | id    | Number | User ID |
 | name  | String | Username |
+| display_name | String \| null | Updated public display name; `null` when unset |
 | roles | Array  | Updated list of user roles |
 | created_at | String | RFC 3339 creation timestamp |
 | geofence | Array of Numbers | Updated area IDs the user is restricted to when acting as an event manager. Empty means unrestricted. |
