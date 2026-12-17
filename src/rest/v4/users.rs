@@ -162,7 +162,7 @@ async fn insert_with_generated_name(
     for name in names.take(GENERATED_NAME_ATTEMPTS.into()) {
         match db::main::user::queries::insert(name, password_hash.clone(), pool).await {
             Ok(user) => return Ok(user),
-            Err(e) if e.is_unique_violation_on("user.name") => continue,
+            Err(e) if e.is_name_taken() => continue,
             Err(_) => return Err(RestApiError::database()),
         }
     }
@@ -493,14 +493,18 @@ pub async fn update_username(
     Ok(Json(MeResponse::from(&updated_user)))
 }
 
-/// Message for a `user.name` UNIQUE violation, documented in
-/// `docs/rest/v4/users.md`.
+/// Message for a duplicate username (exact or case-insensitive), documented
+/// in `docs/rest/v4/users.md`.
 const NAME_TAKEN: &str = "username already taken";
 
-/// Maps a failed `user.name` write: `user.name` is UNIQUE, so a name that
-/// belongs to another account is a 409 the client can act on, not a 500.
+/// Maps a failed `user.name` write: a name that belongs to another account
+/// (exactly or case-insensitively) is a 409 the client can act on, not a 500.
 fn map_name_conflict(e: Error) -> RestApiError {
-    conflict_or_database(&e, "user.name", || RestApiError::conflict(NAME_TAKEN))
+    if e.is_name_taken() {
+        RestApiError::conflict(NAME_TAKEN)
+    } else {
+        RestApiError::database()
+    }
 }
 
 /// `conflict()` if `e` is a UNIQUE violation on `target`, otherwise a
@@ -1422,10 +1426,69 @@ mod test {
     }
 
     #[test]
+    async fn post_taken_name_with_different_casing_returns_409() -> Result<()> {
+        let pool = pool();
+        db::main::user::queries::insert("taken", "", &pool).await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(post)),
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/users")
+            .set_json(json!({ "name": "Taken", "password": "correct horse" }))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        let body: serde_json::Value = test::read_body_json(res).await;
+        assert_eq!(body["code"], "conflict");
+        assert_eq!(body["message"], NAME_TAKEN);
+        Ok(())
+    }
+
+    #[test]
+    async fn update_username_taken_with_different_casing_returns_409() -> Result<()> {
+        let pool = pool();
+        db::main::user::queries::insert("taken", "", &pool).await?;
+        let user = db::main::user::queries::insert("old_name", "", &pool).await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/users").service(update_username)),
+        )
+        .await;
+
+        let req = TestRequest::put()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/username")
+            .set_json(UpdateUsernameArgs {
+                username: "Taken".into(),
+            })
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        let unchanged = db::main::user::queries::select_by_id(user.id, &pool).await?;
+        assert_eq!(unchanged.name, "old_name");
+        Ok(())
+    }
+
+    #[test]
     async fn post_generated_name_retries_on_collision() -> Result<()> {
         let pool = pool();
         db::main::user::queries::insert("taken", "", &pool).await?;
-        let names = ["taken", "free"].into_iter().map(String::from);
+        let names = ["Taken", "free"].into_iter().map(String::from);
         let user = super::insert_with_generated_name(names, "".into(), &pool)
             .await
             .map_err(|e| e.to_string())?;

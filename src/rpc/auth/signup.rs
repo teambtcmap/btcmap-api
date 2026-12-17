@@ -9,7 +9,6 @@ use crate::{
 use deadpool_sqlite::Pool;
 use names::Generator;
 use names::Name;
-use rusqlite::ffi::ErrorCode;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -59,13 +58,7 @@ pub async fn run(params: Params, pool: &Pool) -> Result<Res> {
     let password_hash = service::auth::hash_password(&params.password)?;
     let user = match crate::db::main::user::queries::insert(&name, password_hash, pool).await {
         Ok(user) => user,
-        Err(Error::Rusqlite(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code: ErrorCode::ConstraintViolation,
-                ..
-            },
-            _,
-        ))) => {
+        Err(e) if e.is_name_taken() => {
             return Err(Error::Other("Username already taken".into()));
         }
         Err(_) => {
@@ -172,6 +165,35 @@ mod test {
             let err = super::run(
                 Params {
                     username: Some("satoshi".into()),
+                    password: long_enough("anothersatoshi123"),
+                    label: None,
+                },
+                &pool,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.to_string(), "Username already taken");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn duplicate_username_with_different_casing_returns_friendly_error() -> Result<()> {
+        run_test(async {
+            let pool = pool();
+            super::run(
+                Params {
+                    username: Some("foobar".into()),
+                    password: long_enough("ihsotasatoshi123"),
+                    label: None,
+                },
+                &pool,
+            )
+            .await?;
+
+            let err = super::run(
+                Params {
+                    username: Some("FooBar".into()),
                     password: long_enough("anothersatoshi123"),
                     label: None,
                 },

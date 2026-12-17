@@ -177,7 +177,7 @@ async fn create_or_recover(
                     .map_err(|_| RestApiError::database())?
                     .ok_or_else(RestApiError::database);
             }
-            Err(e) if e.is_unique_violation_on("user.name") => continue,
+            Err(e) if e.is_name_taken() => continue,
             Err(_) => return Err(RestApiError::database()),
         }
     }
@@ -362,6 +362,19 @@ mod test {
         let res = sign_in(&keys, Some(profile), &pool).await;
 
         assert_eq!(res.username, "satoshi3");
+        Ok(())
+    }
+
+    #[actix_web::test]
+    async fn sign_up_appends_a_number_when_profile_name_differs_only_by_casing() -> Result<()> {
+        let pool = pool();
+        db::main::user::queries::insert("satoshi", "", &pool).await?;
+        let keys = Keys::generate();
+        let profile = signed_profile(&keys, &Metadata::new().name("Satoshi"));
+
+        let res = sign_in(&keys, Some(profile), &pool).await;
+
+        assert_eq!(res.username, "Satoshi2");
         Ok(())
     }
 

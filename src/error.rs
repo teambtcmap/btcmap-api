@@ -3,6 +3,8 @@ use std::fmt::{Display, Formatter};
 #[derive(Debug)]
 pub enum Error {
     Other(String),
+    /// A username that differs only by case from an existing account.
+    NameTaken,
     IO(std::io::Error),
     Rusqlite(rusqlite::Error),
     Reqwest(reqwest::Error),
@@ -35,12 +37,20 @@ impl Error {
                     && msg.as_deref().is_some_and(|m| m.contains(target))
         )
     }
+
+    /// True iff this is a duplicate username, either caught by the
+    /// case-insensitive application guard (`Error::NameTaken`) or by the
+    /// `user.name` UNIQUE constraint for an exact match.
+    pub fn is_name_taken(&self) -> bool {
+        matches!(self, Error::NameTaken) || self.is_unique_violation_on("user.name")
+    }
 }
 
 impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Other(err) => write!(f, "{}", err),
+            Error::NameTaken => write!(f, "username already taken"),
             Error::Parse(err) => write!(f, "{}", err),
             Error::Decode(err) => write!(f, "{}", err),
             Error::GeoJson(err) => write!(f, "{}", err),

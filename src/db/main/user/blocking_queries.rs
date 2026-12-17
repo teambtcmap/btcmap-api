@@ -1,13 +1,38 @@
 use super::schema::Role;
 use super::schema::{self, User};
+use crate::Error;
 use crate::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use schema::Columns::*;
 use schema::TABLE_NAME as TABLE;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-pub fn insert(name: &str, password: &str, conn: &Connection) -> Result<User> {
+/// Case-insensitive username lookup (ASCII, matching `COLLATE NOCASE` used
+/// elsewhere for usernames). All rows are checked, including soft-deleted
+/// ones, because the exact `user.name` UNIQUE constraint also covers them.
+fn is_name_taken(name: &str, exclude_id: Option<i64>, conn: &Connection) -> Result<bool> {
     conn.query_row(
+        &format!(
+            r#"
+                SELECT EXISTS(
+                    SELECT 1 FROM {TABLE}
+                    WHERE {Name} = ?1 COLLATE NOCASE
+                      AND (?2 IS NULL OR {Id} != ?2)
+                )
+            "#,
+        ),
+        params![name, exclude_id],
+        |row| row.get(0),
+    )
+    .map_err(Into::into)
+}
+
+pub fn insert(name: &str, password: &str, conn: &Connection) -> Result<User> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if is_name_taken(name, None, &tx)? {
+        return Err(Error::NameTaken);
+    }
+    let user = tx.query_row(
         &format!(
             r#"
                 INSERT INTO {TABLE} ({Name}, {Password})
@@ -18,8 +43,9 @@ pub fn insert(name: &str, password: &str, conn: &Connection) -> Result<User> {
         ),
         params![name, password],
         User::mapper(),
-    )
-    .map_err(Into::into)
+    )?;
+    tx.commit()?;
+    Ok(user)
 }
 
 pub fn insert_with_npub(
@@ -30,7 +56,12 @@ pub fn insert_with_npub(
     conn: &Connection,
 ) -> Result<User> {
     let roles_json: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
-    conn.query_row(
+    let roles_json = serde_json::to_string(&roles_json)?;
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if is_name_taken(name, None, &tx)? {
+        return Err(Error::NameTaken);
+    }
+    let user = tx.query_row(
         &format!(
             r#"
                 INSERT INTO {TABLE} ({Name}, {Password}, {Npub}, {Roles})
@@ -39,10 +70,11 @@ pub fn insert_with_npub(
             "#,
             projection = User::projection(),
         ),
-        params![name, password, npub, serde_json::to_string(&roles_json)?],
+        params![name, password, npub, roles_json],
         User::mapper(),
-    )
-    .map_err(Into::into)
+    )?;
+    tx.commit()?;
+    Ok(user)
 }
 
 #[allow(dead_code)]
@@ -169,7 +201,11 @@ pub fn set_password(id: i64, password: impl Into<String>, conn: &Connection) -> 
 }
 
 pub fn set_name(id: i64, name: &str, conn: &Connection) -> Result<User> {
-    conn.query_row(
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if is_name_taken(name, Some(id), &tx)? {
+        return Err(Error::NameTaken);
+    }
+    let user = tx.query_row(
         &format!(
             r#"
                 UPDATE {TABLE}
@@ -181,8 +217,9 @@ pub fn set_name(id: i64, name: &str, conn: &Connection) -> Result<User> {
         ),
         params![name, id],
         User::mapper(),
-    )
-    .map_err(Into::into)
+    )?;
+    tx.commit()?;
+    Ok(user)
 }
 
 pub fn set_roles(admin_id: i64, roles: &[Role], conn: &Connection) -> Result<User> {
@@ -379,6 +416,38 @@ mod test {
         assert_eq!(admin_id, res_admin.id);
         assert_eq!(admin_name, res_admin.name);
         assert_eq!(admin_pwd, res_admin.password);
+        Ok(())
+    }
+
+    #[test]
+    fn insert_rejects_case_insensitive_duplicate_name() -> Result<()> {
+        let conn = conn();
+        super::insert("foobar", "pwd", &conn)?;
+        match super::insert("FooBar", "pwd", &conn) {
+            Err(e) => assert!(e.is_name_taken()),
+            Ok(_) => panic!("expected case-insensitive duplicate to be rejected"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn set_name_rejects_case_insensitive_duplicate_of_another_user() -> Result<()> {
+        let conn = conn();
+        super::insert("foobar", "pwd", &conn)?;
+        let other = super::insert("other", "pwd", &conn)?;
+        match super::set_name(other.id, "FooBar", &conn) {
+            Err(e) => assert!(e.is_name_taken()),
+            Ok(_) => panic!("expected case-insensitive duplicate to be rejected"),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn set_name_allows_changing_own_name_casing() -> Result<()> {
+        let conn = conn();
+        let user = super::insert("FooBar", "pwd", &conn)?;
+        let updated = super::set_name(user.id, "foobar", &conn)?;
+        assert_eq!(updated.name, "foobar");
         Ok(())
     }
 
