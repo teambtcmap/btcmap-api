@@ -136,6 +136,18 @@ pub async fn set_npub(id: i64, npub: Option<String>, pool: &Pool) -> Result<User
         .await?
 }
 
+#[allow(dead_code)]
+pub async fn set_deleted_at(
+    id: i64,
+    deleted_at: Option<time::OffsetDateTime>,
+    pool: &Pool,
+) -> Result<User> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::set_deleted_at(id, deleted_at, conn))
+        .await?
+}
+
 pub async fn set_geofence(id: i64, geofence: &[i64], pool: &Pool) -> Result<User> {
     let geofence = geofence.to_vec();
     pool.get()

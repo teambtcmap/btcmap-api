@@ -208,6 +208,38 @@ impl From<User> for UserSearchResult {
     }
 }
 
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, rename = "PublicUser")]
+pub struct PublicUser {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub name: String,
+}
+
+/// `GET /v4/users/{id}`
+///
+/// Public lookup of a user's display name, used to label public comments by
+/// their `user_id`. Deleted and unknown users return 404.
+#[get("/{id}")]
+pub async fn get_by_id(
+    id: Path<i64>,
+    pool: Data<MainPool>,
+) -> Result<Json<PublicUser>, RestApiError> {
+    let user = db::main::user::queries::select_by_id(*id, &pool)
+        .await
+        .map_err(|e| match e {
+            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
+            _ => RestApiError::database(),
+        })?;
+    if user.deleted_at.is_some() {
+        return Err(RestApiError::not_found());
+    }
+    Ok(Json(PublicUser {
+        id: user.id,
+        name: user.name,
+    }))
+}
+
 /// `GET /v4/users?query=<substring>&limit=<n>`
 ///
 /// Admin/root-only user lookup. Returns users whose `name` contains `query`
@@ -1420,6 +1452,66 @@ mod test {
         )
         .await?;
         Ok(user.id)
+    }
+
+    #[test]
+    async fn get_public_user_by_id_returns_name() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert("alice", "", &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(get_by_id)),
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/users/{}", user.id))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res["id"].as_i64(), Some(user.id));
+        assert_eq!(res["name"].as_str(), Some("alice"));
+        Ok(())
+    }
+
+    #[test]
+    async fn get_public_user_by_id_returns_404_for_missing_user() -> Result<()> {
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool()))
+                .service(scope("/users").service(get_by_id)),
+        )
+        .await;
+
+        let req = TestRequest::get().uri("/users/999999").to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_public_user_by_id_returns_404_for_deleted_user() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert("deleted", "", &pool).await?;
+        db::main::user::queries::set_deleted_at(
+            user.id,
+            Some(time::OffsetDateTime::now_utc()),
+            &pool,
+        )
+        .await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(get_by_id)),
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/users/{}", user.id))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        Ok(())
     }
 
     #[test]

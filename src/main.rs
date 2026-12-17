@@ -292,6 +292,7 @@ async fn main() -> Result<()> {
                             .service(rest::v4::users::get)
                             .service(rest::v4::users::patch)
                             .service(rest::v4::users::me)
+                            .service(rest::v4::users::get_by_id)
                             .service(rest::v4::users::post)
                             .service(rest::v4::users::change_password)
                             .service(rest::v4::users::update_username)

@@ -4,6 +4,7 @@ use crate::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use schema::Columns::*;
 use schema::TABLE_NAME as TABLE;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 pub fn insert(name: &str, password: &str, conn: &Connection) -> Result<User> {
     conn.query_row(
@@ -264,6 +265,41 @@ pub fn set_npub(id: i64, npub: Option<String>, conn: &Connection) -> Result<User
         User::mapper(),
     )
     .map_err(Into::into)
+}
+
+#[allow(dead_code)]
+pub fn set_deleted_at(
+    id: i64,
+    deleted_at: Option<OffsetDateTime>,
+    conn: &Connection,
+) -> Result<User> {
+    match deleted_at {
+        Some(deleted_at) => {
+            conn.execute(
+                &format!(
+                    r#"
+                        UPDATE {TABLE}
+                        SET {DeletedAt} = ?2
+                        WHERE {Id} = ?1
+                    "#,
+                ),
+                params![id, deleted_at.format(&Rfc3339)?],
+            )?;
+        }
+        None => {
+            conn.execute(
+                &format!(
+                    r#"
+                        UPDATE {TABLE}
+                        SET {DeletedAt} = NULL
+                        WHERE {Id} = ?1
+                    "#,
+                ),
+                params![id],
+            )?;
+        }
+    };
+    select_by_id(id, conn)
 }
 
 pub fn set_geofence(id: i64, geofence: &[i64], conn: &Connection) -> Result<User> {

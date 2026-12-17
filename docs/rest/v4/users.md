@@ -4,6 +4,7 @@ This document describes the endpoints for interacting with users in REST API v4.
 
 ## Available Endpoints
 
+- [Get Public User](#get-public-user)
 - [Get Authenticated User](#get-authenticated-user)
 - [Create User](#create-user)
 - [Search Users](#search-users)
@@ -17,6 +18,32 @@ This document describes the endpoints for interacting with users in REST API v4.
 - [List My Place Images](#list-my-place-images)
 - [List My Events](#list-my-events)
 - [List My Comments](#list-my-comments)
+
+### Get Public User
+
+Returns the public display name and id of a user. Used to label public comments
+by their `user_id`. Requires no authentication. Unknown or soft-deleted users
+return `404`.
+
+#### Example Request
+
+```bash
+curl https://api.btcmap.org/v4/users/124
+```
+
+#### Example Response (200 OK)
+
+```json
+{
+  "id": 124,
+  "name": "natinfosec"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| id    | Number | User ID |
+| name  | String | Username |
 
 ### Get Authenticated User
 
