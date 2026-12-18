@@ -110,10 +110,16 @@ pub fn try_client(_pool: &Pool) -> Option<Client> {
 /// Called once after the HTTP server has bound its port. It waits in the
 /// background for the Matrix client started by [`init`] and does nothing when
 /// Matrix is not configured or failed to initialize, so self-reporting can
-/// never hold up or break startup.
+/// never hold up or break startup. Debug builds skip the notification so local
+/// development servers don't announce themselves in the production infra room.
 pub fn report_startup() {
     const MESSAGE: &str = "API service (re)started successfully";
     const READY_TIMEOUT: Duration = Duration::from_secs(120);
+
+    if cfg!(debug_assertions) {
+        info!("skipping startup notification in debug build");
+        return;
+    }
 
     tokio::spawn(async move {
         let deadline = Instant::now() + READY_TIMEOUT;
