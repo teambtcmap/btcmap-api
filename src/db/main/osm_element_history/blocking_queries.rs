@@ -1,7 +1,12 @@
 use super::schema::{self, Columns, OsmElementHistory, OsmElementHistoryInput};
+use crate::db::main::area_element::schema as area_element_schema;
+use crate::db::main::element::schema as element_schema;
+use crate::db::main::osm_element::schema as osm_element_schema;
 use crate::Result;
 use rusqlite::{named_params, params, Connection, OptionalExtension};
+use serde_json::{Map, Value};
 use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 /// Records a version. Replaying the same version is a no-op.
 pub fn insert(
@@ -156,6 +161,156 @@ pub fn select_latest(
     );
     conn.query_row(&sql, params![osm_type, osm_id], OsmElementHistory::mapper())
         .optional()
+        .map_err(Into::into)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistorySnapshot {
+    pub visible: bool,
+    pub tags: Map<String, Value>,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AreaHistoryRow {
+    pub place_id: i64,
+    pub place_name: Option<String>,
+    pub history: OsmElementHistory,
+    pub previous: Option<HistorySnapshot>,
+}
+
+/// Returns recent OSM history versions for all active places linked to an
+/// area. The place -> OSM element mapping goes through `area_element` and
+/// `element`, then `osm_element` is used as the archive identity, and the
+/// previous version is joined in so callers can describe exact tag changes.
+pub fn select_area_activity(
+    area_id: i64,
+    since: OffsetDateTime,
+    limit: i64,
+    conn: &Connection,
+) -> Result<Vec<AreaHistoryRow>> {
+    let sql = format!(
+        r#"
+            SELECT
+                h.{id},
+                h.{osm_type},
+                h.{osm_id},
+                h.{version},
+                h.{sequence},
+                h.{visible},
+                h.{tags},
+                h.{lat},
+                h.{lon},
+                h.{members},
+                h.{changeset_id},
+                h.{uid},
+                h.{user},
+                h.{edited_at},
+                h.{recorded_at},
+                e.{element_id} AS place_id,
+                COALESCE(
+                    json_extract(h.{tags}, '$.name'),
+                    json_extract(e.{overpass_data}, '$.tags.name')
+                ) AS place_name,
+                p.{tags} AS prev_tags,
+                p.{visible} AS prev_visible,
+                p.{lat} AS prev_lat,
+                p.{lon} AS prev_lon
+            FROM {area_element} ae
+            JOIN {element} e
+              ON e.{element_id} = ae.{ae_element_id}
+             AND e.{element_deleted_at} IS NULL
+            JOIN {osm_element} oe
+              ON oe.{oe_type} = json_extract(e.{overpass_data}, '$.type')
+             AND oe.{oe_osm_id} = json_extract(e.{overpass_data}, '$.id')
+            JOIN {history} h
+              ON h.{osm_type} = oe.{oe_type}
+             AND h.{osm_id} = oe.{oe_osm_id}
+            LEFT JOIN {history} p
+              ON p.{osm_type} = h.{osm_type}
+             AND p.{osm_id} = h.{osm_id}
+             AND p.{version} = (
+                 SELECT MAX(p2.{version})
+                 FROM {history} p2
+                 WHERE p2.{osm_type} = h.{osm_type}
+                   AND p2.{osm_id} = h.{osm_id}
+                   AND p2.{version} < h.{version}
+             )
+            WHERE ae.{ae_area_id} = ?1
+              AND ae.{ae_deleted_at} IS NULL
+              AND julianday(h.{edited_at}) >= julianday(?2)
+            ORDER BY julianday(h.{edited_at}) DESC, h.{id} DESC
+            LIMIT ?3
+        "#,
+        id = Columns::Id.as_ref(),
+        osm_type = Columns::OsmType.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
+        version = Columns::Version.as_ref(),
+        sequence = Columns::Sequence.as_ref(),
+        visible = Columns::Visible.as_ref(),
+        tags = Columns::Tags.as_ref(),
+        lat = Columns::Lat.as_ref(),
+        lon = Columns::Lon.as_ref(),
+        members = Columns::Members.as_ref(),
+        changeset_id = Columns::ChangesetId.as_ref(),
+        uid = Columns::Uid.as_ref(),
+        user = Columns::User.as_ref(),
+        edited_at = Columns::EditedAt.as_ref(),
+        recorded_at = Columns::RecordedAt.as_ref(),
+        area_element = area_element_schema::TABLE_NAME,
+        ae_area_id = area_element_schema::Columns::AreaId.as_ref(),
+        ae_element_id = area_element_schema::Columns::ElementId.as_ref(),
+        ae_deleted_at = area_element_schema::Columns::DeletedAt.as_ref(),
+        element = element_schema::TABLE_NAME,
+        element_id = element_schema::Columns::Id.as_ref(),
+        element_deleted_at = element_schema::Columns::DeletedAt.as_ref(),
+        overpass_data = element_schema::Columns::OverpassData.as_ref(),
+        osm_element = osm_element_schema::TABLE_NAME,
+        oe_type = osm_element_schema::Columns::Type.as_ref(),
+        oe_osm_id = osm_element_schema::Columns::OsmId.as_ref(),
+        history = schema::TABLE_NAME,
+    );
+
+    conn.prepare(&sql)?
+        .query_map(params![area_id, since.format(&Rfc3339)?, limit], |row| {
+            let history = (OsmElementHistory::mapper())(row)?;
+            let place_id: i64 = row.get("place_id")?;
+            let place_name: Option<String> = row.get("place_name")?;
+
+            let prev_tags: Option<String> = row.get("prev_tags")?;
+            let prev_tags: Option<Map<String, Value>> = prev_tags
+                .map(|it| serde_json::from_str(&it))
+                .transpose()
+                .map_err(|err| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        16,
+                        rusqlite::types::Type::Text,
+                        Box::new(err),
+                    )
+                })?;
+            let prev_visible: Option<bool> = row.get("prev_visible")?;
+            let prev_lat: Option<f64> = row.get("prev_lat")?;
+            let prev_lon: Option<f64> = row.get("prev_lon")?;
+
+            let previous = match (prev_visible, prev_tags, prev_lat, prev_lon) {
+                (Some(visible), Some(tags), Some(lat), Some(lon)) => Some(HistorySnapshot {
+                    visible,
+                    tags,
+                    lat,
+                    lon,
+                }),
+                _ => None,
+            };
+
+            Ok(AreaHistoryRow {
+                place_id,
+                place_name,
+                history,
+                previous,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()
         .map_err(Into::into)
 }
 

@@ -6,6 +6,7 @@ place-related activity in REST API v4.
 ## Available Endpoints
 
 - [Get Activity Feed](#get-activity-feed)
+- [Get Area Activity History](#get-area-activity-history)
 
 ### Get Activity Feed
 
@@ -84,3 +85,73 @@ curl --request GET \
 | 400 | `invalid_input` | `places` contains a non-integer value. |
 | 400 | `invalid_input` | `places` contains more than 500 comma-separated values. |
 | 404 | `not_found` | An ID or alias in `area` / `areas` does not resolve to an area. |
+
+### Get Area Activity History
+
+```bash
+curl --request GET https://api.btcmap.org/v4/areas/germany/activity
+```
+
+Returns human-readable OpenStreetMap edit history for the active places in an
+area. Each place is mapped to its `osm_element` archive identity, and every
+archived `osm_element_history` version in the requested window is diffed
+against the previous version to describe exact tag changes such as
+`Added website = https://example.com` or
+`Changed opening_hours from old to new`. `summary` is shortened to
+`<OSM user> added <place name>` for the first archived in-scope version
+(whether OSM version 1 or a later version that first added Bitcoin tags), and
+to `<OSM user> verified <place name>` when only the verification dates
+(`check_date` and/or `check_date:currency:XBT`) change, and to
+`<OSM user> moved <place name>` for a coordinate-only move. Regular updates mention
+the tag and old/new values for a single tag change, action verbs plus tag names
+for two tag changes (`updated check_date and deleted check_date:currency:XBT`),
+and just the tag count when more than two tags changed
+(`<OSM user> updated 4 tags for <place name>`). The `changes` array always
+keeps the exact old/new values. Newest versions come first; versions without a
+meaningful tag, visibility, or coordinate change are omitted.
+
+This endpoint is **public** — no authentication header is required.
+
+#### Parameters
+
+| Parameter | Type | Example | Default | Description |
+|-----------|------|---------|---------|-------------|
+| `days` | Integer | `7` | `30` | Lookback window in days. Must be `1 <= days <= 3650`. |
+| `limit` | Integer | `50` | `100` | Maximum history versions to inspect. Must be `>= 1`; values above `1000` are clamped to `1000`. |
+
+#### Response Shape
+
+```jsonc
+[
+  {
+    "place_id": 38625,
+    "place_name": "Example Cafe", // optional
+    "osm_type": "node",
+    "osm_id": 123456789,
+    "version": 3,
+    "changeset_id": 987654,            // optional
+    "osm_user_id": 12345,              // optional
+    "osm_user_name": "alice",          // optional
+    "osm_url": "https://www.openstreetmap.org/node/123456789",
+    "summary": "alice changed website from https://old.example to https://new.example for Example Cafe",
+    "changes": [
+      {
+        "type": "tag_changed",         // tag_added | tag_removed | tag_changed | deleted | restored | moved
+        "key": "website",
+        "old_value": "https://old.example",
+        "new_value": "https://new.example",
+        "description": "Changed website from https://old.example to https://new.example"
+      }
+    ],
+    "date": "2026-04-20T12:00:00Z"
+  }
+]
+```
+
+#### Error Cases
+
+| HTTP status | `code` | Condition |
+|-------------|--------|-----------|
+| 400 | `invalid_input` | `days` outside `[1, 3650]` or `limit < 1`. |
+| 400 | `invalid_input` | Area ID is longer than 128 characters. |
+| 404 | `not_found` | The area ID or alias does not resolve to an area. |
