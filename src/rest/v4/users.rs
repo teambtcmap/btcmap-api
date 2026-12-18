@@ -23,8 +23,6 @@ use actix_web::web::Query;
 use argon2::Argon2;
 use argon2::PasswordHash;
 use argon2::PasswordVerifier;
-use names::Generator;
-use names::Name;
 use serde::Deserialize;
 use serde::Serialize;
 use std::str::FromStr;
@@ -142,7 +140,7 @@ pub async fn post(
             .await
             .map_err(map_name_conflict)?,
         None => {
-            insert_with_generated_name(Generator::with_naming(Name::Numbered), password_hash, &pool)
+            insert_with_generated_name(service::auth::random_usernames(), password_hash, &pool)
                 .await?
         }
     };

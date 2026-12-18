@@ -8,8 +8,6 @@ use crate::service::nostr::PROFILE_NAME_MAX_CHARS;
 use actix_web::post;
 use actix_web::web::Data;
 use actix_web::web::Json;
-use names::Generator;
-use names::Name;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -132,11 +130,7 @@ fn name_candidates(profile_name: Option<&str>) -> impl Iterator<Item = String> +
             }
         })
     });
-    let generated = (0..GENERATED_NAME_ATTEMPTS).map(|_| {
-        Generator::with_naming(Name::Numbered)
-            .next()
-            .unwrap_or_default()
-    });
+    let generated = service::auth::random_usernames().take(GENERATED_NAME_ATTEMPTS.into());
     from_profile.chain(generated)
 }
 

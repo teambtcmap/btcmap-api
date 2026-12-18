@@ -7,8 +7,6 @@ use crate::{
     Error, Result,
 };
 use deadpool_sqlite::Pool;
-use names::Generator;
-use names::Name;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -49,11 +47,9 @@ pub async fn run(params: Params, pool: &Pool) -> Result<Res> {
     }
     let name = match params.username {
         Some(n) => n,
-        None => Generator::with_naming(Name::Numbered)
-            .next()
-            .ok_or_else(|| {
-                Error::Other("Failed to generate a username, please provide one explicitly".into())
-            })?,
+        None => service::auth::random_usernames().next().ok_or_else(|| {
+            Error::Other("Failed to generate a username, please provide one explicitly".into())
+        })?,
     };
     let password_hash = service::auth::hash_password(&params.password)?;
     let user = match crate::db::main::user::queries::insert(&name, password_hash, pool).await {
