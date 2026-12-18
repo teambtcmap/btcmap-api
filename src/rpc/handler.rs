@@ -653,10 +653,18 @@ pub async fn handle(
             req.id.clone(),
             super::auth::signin::run(params(req.params)?, &main_pool).await?,
         ),
-        RpcMethod::Signup => RpcResponse::from(
-            req.id.clone(),
-            super::auth::signup::run(params(req.params)?, &main_pool).await?,
-        ),
+        RpcMethod::Signup => Ok(RpcResponse {
+            jsonrpc: "2.0".into(),
+            result: None,
+            error: Some(RpcError {
+                code: -32601,
+                message: "RPC signup is no longer supported; migrate to the REST v4 API \
+                    (POST /v4/users, then POST /v4/users/{username}/tokens)"
+                    .into(),
+                data: None,
+            }),
+            id: req.id.clone(),
+        }),
         RpcMethod::GetAdmin => RpcResponse::from(
             req.id.clone(),
             super::admin::get_admin::run(params(req.params)?, &main_pool).await?,
@@ -859,9 +867,8 @@ pub fn handle_rpc_error<B>(res: ServiceResponse<B>) -> actix_web::Result<ErrorHa
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{
-        db::{image::test::pool as image_pool, log::test::pool as log_pool, main::test::pool},
-        service::overpass::OverpassElement,
+    use crate::db::{
+        image::test::pool as image_pool, log::test::pool as log_pool, main::test::pool,
     };
     use actix_web::{
         http::{header, StatusCode},
@@ -949,9 +956,9 @@ mod test {
     }
 
     #[test]
-    async fn anonymous_method_allowed() -> Result<()> {
+    async fn signup_is_rejected_with_migration_error() -> Result<()> {
         let pool = pool();
-        db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
+        let db_pool = pool.clone();
         let client: Option<Client> = None;
         let log_pool = log_pool();
         let image_pool = image_pool();
@@ -976,7 +983,13 @@ mod test {
             .to_request();
 
         let res: RpcResponse = test::call_and_read_body_json(&app, req).await;
-        assert_eq!(res.error, None);
+        let err = res.error.expect("signup must return an error");
+        assert_eq!(err.code, -32601);
+        assert!(err.message.contains("REST v4"));
+        assert!(err.message.contains("POST /v4/users"));
+        assert!(db::main::user::queries::select_by_name("satoshi", &db_pool)
+            .await
+            .is_err());
         Ok(())
     }
 

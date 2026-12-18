@@ -132,13 +132,14 @@ pub fn select_by_ids(ids: &[i64], conn: &Connection) -> Result<Vec<User>> {
     Ok(users)
 }
 
+/// Case-insensitive username lookup (ASCII, matching `COLLATE NOCASE`).
 pub fn select_by_name(name: &str, conn: &Connection) -> Result<User> {
     conn.query_row(
         &format!(
             r#"
                 SELECT {projection}
                 FROM {TABLE}
-                WHERE {Name} = ?1 AND {DeletedAt} IS NULL
+                WHERE {Name} = ?1 COLLATE NOCASE AND {DeletedAt} IS NULL
             "#,
             projection = User::projection(),
         ),
@@ -473,6 +474,18 @@ mod test {
     }
 
     #[test]
+    fn database_rejects_case_insensitive_duplicate_name() -> Result<()> {
+        let conn = conn();
+        super::insert("foobar", "pwd", &conn)?;
+        let res = conn.execute(
+            r#"INSERT INTO "user" (name, password) VALUES ('FooBar', 'pwd')"#,
+            [],
+        );
+        assert!(res.is_err());
+        Ok(())
+    }
+
+    #[test]
     fn set_name_rejects_case_insensitive_duplicate_of_another_user() -> Result<()> {
         let conn = conn();
         super::insert("foobar", "pwd", &conn)?;
@@ -540,6 +553,18 @@ mod test {
         let res_admin = super::select_by_name(admin_name, &conn)?;
         assert_eq!(admin_id, res_admin.id);
         assert_eq!(admin_name, res_admin.name);
+        Ok(())
+    }
+
+    #[test]
+    fn select_by_name_is_case_insensitive() -> Result<()> {
+        let conn = conn();
+        let admin_id = super::insert("john", "", &conn)?.id;
+        for name in ["john", "John", "JOHN"] {
+            let res = super::select_by_name(name, &conn)?;
+            assert_eq!(admin_id, res.id);
+            assert_eq!("john", res.name);
+        }
         Ok(())
     }
 

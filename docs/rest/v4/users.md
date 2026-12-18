@@ -208,7 +208,7 @@ curl https://api.btcmap.org/v4/users/me \
 
 ### Create User
 
-Creates a new user account. The `name` field is optional - if not provided, a random name will be generated.
+Creates a new user account. The `name` field is optional - if not provided, a random name will be generated. New usernames may only contain ASCII letters, digits and `_` (`a-z`, `A-Z`, `0-9`, `_`) and are stored lowercased, so `John2` is saved as `john2`. Username lookups are case-insensitive.
 
 #### Example Request
 
@@ -221,14 +221,14 @@ curl -X POST https://api.btcmap.org/v4/users \
 # With custom name
 curl -X POST https://api.btcmap.org/v4/users \
   -H "Content-Type: application/json" \
-  -d '{"name": "Satoshi", "password": "SuperSecurePassword"}'
+  -d '{"name": "John_Doe2", "password": "SuperSecurePassword"}'
 ```
 
 #### Request Body
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| name  | String | No | Username. If not provided, a random name will be generated |
+| name  | String | No | Username (`a-z`, `A-Z`, `0-9`, `_` only; stored lowercased). If not provided, a random name will be generated |
 | password | String | Yes | User's password |
 
 #### Response
@@ -236,7 +236,7 @@ curl -X POST https://api.btcmap.org/v4/users \
 | Code | Description |
 |------|-------------|
 | 200  | Success - User created |
-| 400  | Bad Request - Invalid input (e.g., empty password) |
+| 400  | Bad Request - Invalid input (e.g., empty password or disallowed username characters; code `invalid_input`) |
 | 409  | Conflict - The name is already taken (case-insensitively; code `conflict`, message `"username already taken"`) |
 | 500  | Internal Server Error - Database error |
 
@@ -245,7 +245,7 @@ curl -X POST https://api.btcmap.org/v4/users \
 ```json
 {
   "id": 124,
-  "name": "Satoshi",
+  "name": "john_doe2",
   "roles": ["user"]
 }
 ```
@@ -374,7 +374,7 @@ curl -X PATCH https://api.btcmap.org/v4/users/124 \
 
 ### Create Token
 
-Creates a new authentication token for the user. Authenticates with the user's password in the JSON request body, which accepts the full UTF-8 password alphabet. Older clients may still send the password in the `Authorization: Bearer <password>` header; that legacy form is accepted when the body has no `password` field, but is limited to ASCII passwords and cannot represent every password a browser or API client can set.
+Creates a new authentication token for the user. Authenticates with the user's password in the JSON request body, which accepts the full UTF-8 password alphabet. Older clients may still send the password in the `Authorization: Bearer <password>` header; that legacy form is accepted when the body has no `password` field, but is limited to ASCII passwords and cannot represent every password a browser or API client can set. The `{username}` path segment is matched case-insensitively.
 
 #### Example Request
 
@@ -458,7 +458,7 @@ curl -X PUT https://api.btcmap.org/v4/users/me/password \
 
 ### Update Username
 
-Updates the authenticated user's username. Requires a valid Bearer token.
+Updates the authenticated user's username. Requires a valid Bearer token. The new username may only contain ASCII letters, digits and `_` (`a-z`, `A-Z`, `0-9`, `_`) and is stored lowercased, so `NewSatoshi2` becomes `newsatoshi2`.
 
 #### Example Request
 
@@ -466,20 +466,21 @@ Updates the authenticated user's username. Requires a valid Bearer token.
 curl -X PUT https://api.btcmap.org/v4/users/me/username \
   -H "Authorization: Bearer <your-token>" \
   -H "Content-Type: application/json" \
-  -d '{"username": "newSatoshi"}'
+  -d '{"username": "New_Satoshi2"}'
 ```
 
 #### Request Body
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| username | String | Yes | New username to set |
+| username | String | Yes | New username to set (`a-z`, `A-Z`, `0-9`, `_` only; stored lowercased) |
 
 #### Response
 
 | Code | Description |
 |------|-------------|
 | 200  | Success - Username updated |
+| 400  | Bad Request - Disallowed username characters (code `invalid_input`) |
 | 401  | Unauthorized - Missing or invalid token |
 | 409  | Conflict - The name is already taken (case-insensitively; code `conflict`, message `"username already taken"`) |
 | 500  | Internal Server Error - Database error |
@@ -491,7 +492,7 @@ Returns the authenticated user (same shape as [Get Authenticated User](#get-auth
 ```json
 {
   "id": 124,
-  "name": "newSatoshi",
+  "name": "new_satoshi2",
   "roles": ["user"],
   "saved_places": [],
   "saved_areas": [],

@@ -85,7 +85,8 @@ pub async fn auth_nostr(
             let name = args
                 .as_ref()
                 .and_then(|args| args.profile.as_ref())
-                .and_then(|profile| service::nostr::profile_name(profile, &signer.pubkey));
+                .and_then(|profile| service::nostr::profile_name(profile, &signer.pubkey))
+                .and_then(|name| service::auth::normalize_new_username(&name));
             create_or_recover(&npub, name.as_deref(), &pool).await?
         }
     };
@@ -113,9 +114,10 @@ pub(crate) const GENERATED_NAME_ATTEMPTS: u8 = 5;
 /// appended up to this number.
 const PROFILE_NAME_ATTEMPTS: u8 = 5;
 
-/// The usernames to try, in order: the profile name, then it with 2, 3, …
-/// appended (shortening the name so it stays within
-/// [`PROFILE_NAME_MAX_CHARS`]), then generated names.
+/// The usernames to try, in order: the normalized profile name, then it with
+/// 2, 3, … appended (shortening the name so it stays within
+/// [`PROFILE_NAME_MAX_CHARS`]), then generated names. Every candidate uses
+/// only lowercase ASCII letters, digits and `_`.
 fn name_candidates(profile_name: Option<&str>) -> impl Iterator<Item = String> + '_ {
     let from_profile = profile_name.into_iter().flat_map(|base| {
         (1..=PROFILE_NAME_ATTEMPTS).map(move |n| match n {
@@ -296,6 +298,13 @@ mod test {
         let res: AuthNostrResponse = test::call_and_read_body_json(&app, req).await;
 
         assert_eq!(res.npub, npub);
+        assert!(
+            res.username
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+            "invalid username: {}",
+            res.username
+        );
         // The user must exist in the DB with the right npub and role User
         let user = db::main::user::queries::select_by_npub(npub.clone(), &pool)
             .await?
@@ -337,7 +346,7 @@ mod test {
     async fn sign_up_takes_the_username_from_the_signed_profile() -> Result<()> {
         let pool = pool();
         let keys = Keys::generate();
-        let profile = signed_profile(&keys, &Metadata::new().name("satoshi"));
+        let profile = signed_profile(&keys, &Metadata::new().name("Satoshi"));
 
         let res = sign_in(&keys, Some(profile), &pool).await;
 
@@ -368,7 +377,7 @@ mod test {
 
         let res = sign_in(&keys, Some(profile), &pool).await;
 
-        assert_eq!(res.username, "Satoshi2");
+        assert_eq!(res.username, "satoshi2");
         Ok(())
     }
 
@@ -390,11 +399,30 @@ mod test {
     async fn sign_up_falls_back_to_the_display_name() -> Result<()> {
         let pool = pool();
         let keys = Keys::generate();
-        let profile = signed_profile(&keys, &Metadata::new().name("  ").display_name("Satoshi N"));
+        let profile = signed_profile(&keys, &Metadata::new().name("  ").display_name("Satoshi_N"));
 
         let res = sign_in(&keys, Some(profile), &pool).await;
 
-        assert_eq!(res.username, "Satoshi N");
+        assert_eq!(res.username, "satoshi_n");
+        Ok(())
+    }
+
+    #[actix_web::test]
+    async fn sign_up_ignores_profile_names_with_invalid_characters() -> Result<()> {
+        let pool = pool();
+        let keys = Keys::generate();
+        let profile = signed_profile(&keys, &Metadata::new().name("Satoshi N"));
+
+        let res = sign_in(&keys, Some(profile), &pool).await;
+
+        assert_ne!(res.username, "satoshi n");
+        assert!(
+            res.username
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+            "invalid username: {}",
+            res.username
+        );
         Ok(())
     }
 

@@ -362,6 +362,7 @@ CREATE INDEX element_issue_updated_at ON element_issue(updated_at);
 CREATE INDEX element_issue_deleted_at ON element_issue(deleted_at);
 CREATE INDEX admin_name ON "user"(name);
 CREATE INDEX admin_updated_at ON "user"(updated_at);
+CREATE UNIQUE INDEX user_name_nocase ON "user"(name COLLATE NOCASE);
 CREATE INDEX access_token_secret ON access_token(secret);
 CREATE UNIQUE INDEX area_element_area_id_element_id ON area_element(area_id, element_id);
 CREATE INDEX element_event_updated_at ON element_event(updated_at);

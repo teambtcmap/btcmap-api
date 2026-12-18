@@ -269,53 +269,26 @@ btcmap-cli auth signout
 
 ## signup
 
-Use this endpoint to create a new BTC Map account. It will return an API key which is required for most RPC API calls. If `username` is omitted, the server generates a random numeric name. The password must be between 12 and 64 characters. See [signup.md](auth/signup.md) for details.
+**Removed.** Creating new BTC Map accounts via RPC is no longer supported. Migrate to the REST v4 API:
 
-### Request
+1. Create the account with [`POST /v4/users`](../rest/v4/users.md#create-user).
+2. Obtain an API token with [`POST /v4/users/{username}/tokens`](../rest/v4/users.md#create-token).
+
+Calling `signup` now returns:
 
 ```json
 {
   "jsonrpc": "2.0",
-  "method": "signup",
-  "params": {
-    "username": "satoshi",
-    "password": "ihsotasatoshi123",
-    "label": "sign up with btcmap-cli"
+  "result": null,
+  "error": {
+    "code": -32601,
+    "message": "RPC signup is no longer supported; migrate to the REST v4 API (POST /v4/users, then POST /v4/users/{username}/tokens)"
   },
   "id": 1
 }
 ```
 
-### Response
-
-```json
-{
-  "jsonrpc": "2.0",
-  "result": {
-    "name": "satoshi",
-    "roles": ["user"],
-    "api_key": "4751a471-b282-4962-8909-fbbf47681b7b"
-  },
-  "id": 1
-}
-```
-
-### Examples
-
-#### curl
-
-```bash
-curl --header "Content-Type: application/json" \
-  --request POST \
-  --data '{"jsonrpc":"2.0","method":"signup","params":{"username":"satoshi","password":"ihsotasatoshi123"},"id":1}' \
-  https://api.btcmap.org/rpc
-```
-
-#### btcmap-cli
-
-```bash
-btcmap-cli auth signup --user satoshi --password ihsotasatoshi123
-```
+See [signup.md](auth/signup.md) for details.
 
 ## whoami
 

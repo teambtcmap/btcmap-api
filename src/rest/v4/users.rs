@@ -136,9 +136,13 @@ pub async fn post(
     let password_hash =
         service::auth::hash_password(&args.password).map_err(|_| RestApiError::internal())?;
     let user = match &args.name {
-        Some(name) => db::main::user::queries::insert(name, password_hash, &pool)
-            .await
-            .map_err(map_name_conflict)?,
+        Some(name) => {
+            let name = service::auth::normalize_new_username(name)
+                .ok_or_else(|| RestApiError::invalid_input(INVALID_USERNAME))?;
+            db::main::user::queries::insert(&name, password_hash, &pool)
+                .await
+                .map_err(map_name_conflict)?
+        }
         None => {
             insert_with_generated_name(service::auth::random_usernames(), password_hash, &pool)
                 .await?
@@ -544,11 +548,17 @@ pub async fn update_username(
     pool: Data<MainPool>,
 ) -> Result<Json<MeResponse>, RestApiError> {
     let user = auth.user.ok_or_else(RestApiError::unauthorized)?;
-    let updated_user = db::main::user::queries::set_name(user.id, &args.username, &pool)
+    let username = service::auth::normalize_new_username(&args.username)
+        .ok_or_else(|| RestApiError::invalid_input(INVALID_USERNAME))?;
+    let updated_user = db::main::user::queries::set_name(user.id, &username, &pool)
         .await
         .map_err(map_name_conflict)?;
     Ok(Json(MeResponse::from(&updated_user)))
 }
+
+/// Message for an invalid new username, documented in
+/// `docs/rest/v4/users.md`.
+const INVALID_USERNAME: &str = "username may only contain a-z, A-Z, 0-9 and _";
 
 /// Message for a duplicate username (exact or case-insensitive), documented
 /// in `docs/rest/v4/users.md`.
@@ -1273,6 +1283,29 @@ mod test {
     }
 
     #[test]
+    async fn create_token_looks_up_username_case_insensitively() -> Result<()> {
+        let pool = pool();
+        let user =
+            db::main::user::queries::insert("john", &make_password_hash("secret"), &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(create_token)),
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/users/JoHn/tokens")
+            .set_json(json!({"password": "secret"}))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+
+        assert!(res["token"].as_str().is_some_and(|token| !token.is_empty()));
+        assert_eq!(res["user"]["id"], user.id);
+        Ok(())
+    }
+
+    #[test]
     async fn change_password_unauthenticated_returns_401() -> Result<()> {
         let app = test::init_service(
             App::new()
@@ -1456,6 +1489,127 @@ mod test {
 
         let unchanged = db::main::user::queries::select_by_id(user.id, &pool).await?;
         assert_eq!(unchanged.name, "old_name");
+        Ok(())
+    }
+
+    #[test]
+    async fn update_username_normalizes_valid_name_to_lowercase() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert("old_name", "", &pool).await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/users").service(update_username)),
+        )
+        .await;
+
+        let req = TestRequest::put()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/username")
+            .set_json(UpdateUsernameArgs {
+                username: "New_UserName2".into(),
+            })
+            .to_request();
+        let res: MeResponse = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.name, "new_username2");
+
+        let stored = db::main::user::queries::select_by_id(user.id, &pool).await?;
+        assert_eq!(stored.name, "new_username2");
+        Ok(())
+    }
+
+    #[test]
+    async fn update_username_rejects_invalid_name() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert("old_name", "", &pool).await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/users").service(update_username)),
+        )
+        .await;
+
+        for username in ["new-name", "new name", "new@name", "new.name"] {
+            let req = TestRequest::put()
+                .insert_header((header::AUTHORIZATION, "Bearer secret"))
+                .uri("/users/me/username")
+                .set_json(UpdateUsernameArgs {
+                    username: username.into(),
+                })
+                .to_request();
+            let res = test::call_service(&app, req).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+            let body: serde_json::Value = test::read_body_json(res).await;
+            assert_eq!(body["code"], "invalid_input");
+            assert_eq!(body["message"], INVALID_USERNAME);
+        }
+
+        let stored = db::main::user::queries::select_by_id(user.id, &pool).await?;
+        assert_eq!(stored.name, "old_name");
+        Ok(())
+    }
+
+    #[test]
+    async fn post_normalizes_valid_name_to_lowercase() -> Result<()> {
+        let pool = pool();
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/users").service(post)),
+        )
+        .await;
+
+        let req = TestRequest::post()
+            .uri("/users")
+            .set_json(json!({ "name": "John_Doe2", "password": "correct horse" }))
+            .to_request();
+        let res: serde_json::Value = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res["name"], "john_doe2");
+
+        let stored = db::main::user::queries::select_by_name("JOHN_DOE2", &pool).await?;
+        assert_eq!(stored.name, "john_doe2");
+        Ok(())
+    }
+
+    #[test]
+    async fn post_rejects_invalid_name() -> Result<()> {
+        let pool = pool();
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/users").service(post)),
+        )
+        .await;
+
+        for name in ["john-doe", "john.doe", "john doe", "", "joão"] {
+            let req = TestRequest::post()
+                .uri("/users")
+                .set_json(json!({ "name": name, "password": "correct horse" }))
+                .to_request();
+            let res = test::call_service(&app, req).await;
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{name}");
+            let body: serde_json::Value = test::read_body_json(res).await;
+            assert_eq!(body["code"], "invalid_input");
+            assert_eq!(body["message"], INVALID_USERNAME);
+        }
         Ok(())
     }
 

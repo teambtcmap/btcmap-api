@@ -151,6 +151,29 @@ mod test {
     }
 
     #[test]
+    fn username_lookup_is_case_insensitive() -> Result<()> {
+        run_test(async {
+            let pool = pool();
+            insert_user("john", "ihsotasatoshi123", &pool).await;
+
+            for username in ["John", "john", "JOHN"] {
+                let res = super::run(
+                    Params {
+                        username: username.into(),
+                        password: "ihsotasatoshi123".into(),
+                        label: None,
+                        roles: vec![],
+                    },
+                    &pool,
+                )
+                .await?;
+                assert!(!res.api_key.is_empty());
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
     fn wrong_password_returns_masked_error() -> Result<()> {
         run_test(async {
             let pool = pool();
