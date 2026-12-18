@@ -510,7 +510,15 @@ curl 'https://api.btcmap.org/v4/areas/123'
   "url_alias": "grand-paris",
   "icon": "https://static.btcmap.org/images/communities/grand-paris.jpg",
   "website_url": "https://btcmap.org/community/grand-paris",
-  "description": "Grand Paris area covering the greater Paris metropolitan region."
+  "description": "Grand Paris area covering the greater Paris metropolitan region.",
+  "verified_at": null,
+  "maintainers": [
+    {
+      "id": 42,
+      "name": "satoshi",
+      "display_name": "Satoshi"
+    }
+  ]
 }
 ```
 
@@ -528,7 +536,15 @@ curl 'https://api.btcmap.org/v4/areas/grand-paris'
   "url_alias": "grand-paris",
   "icon": "https://static.btcmap.org/images/communities/grand-paris.jpg",
   "website_url": "https://btcmap.org/community/grand-paris",
-  "description": "Grand Paris area covering the greater Paris metropolitan region."
+  "description": "Grand Paris area covering the greater Paris metropolitan region.",
+  "verified_at": null,
+  "maintainers": [
+    {
+      "id": 42,
+      "name": "satoshi",
+      "display_name": "Satoshi"
+    }
+  ]
 }
 ```
 
@@ -544,6 +560,7 @@ curl 'https://api.btcmap.org/v4/areas/grand-paris'
 | `website_url` | String | `https://btcmap.org/community/grand-paris` | URL to the BTC Map page for this area. |
 | `description` | String | `Grand Paris area...` | Area description, if available. |
 | `verified_at` | String or null | `2026-01-06` | Last verification date (`YYYY-MM-DD`), if the area has been verified. |
+| `maintainers` | Array of objects | `[{"id": 42, "name": "satoshi", "display_name": "Satoshi"}]` | Non-deleted users with an `admin`, `event_manager` or `area_manager` role whose geofence includes this area. `display_name` is `null` when unset. |
 
 ### Get Area Image
 

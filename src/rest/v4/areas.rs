@@ -12,6 +12,7 @@ use crate::rest::v4::events::{
 use crate::rest::v4::top_editors::{
     extract_tip_url, far_future, parse_date, validate_limit, TopEditor, EXCLUDED_USER_IDS,
 };
+use crate::rest::v4::users::PublicUser;
 use crate::rest::v4::Nullable;
 use crate::service;
 use crate::Error;
@@ -400,6 +401,9 @@ pub struct GetByIdRes {
     pub description: String,
     /// Last verification date (`YYYY-MM-DD`), or `null` when never verified.
     pub verified_at: Option<String>,
+    /// Non-deleted admins, event managers and area managers whose geofence
+    /// includes this area.
+    pub maintainers: Vec<PublicUser>,
 }
 
 #[derive(Deserialize)]
@@ -407,7 +411,21 @@ pub struct GetByIdArgs {
     pub lang: Option<String>,
 }
 
-fn get_by_id_res(area: &Area, lang: Option<&str>) -> GetByIdRes {
+async fn area_maintainers(area_id: i64, pool: &MainPool) -> Result<Vec<PublicUser>, RestApiError> {
+    let users = db::main::user::queries::select_admins_by_geofence_area_id(area_id, pool)
+        .await
+        .map_err(|_| RestApiError::database())?;
+    Ok(users
+        .into_iter()
+        .map(|user| PublicUser {
+            id: user.id,
+            name: user.name,
+            display_name: user.display_name,
+        })
+        .collect())
+}
+
+fn get_by_id_res(area: &Area, lang: Option<&str>, maintainers: Vec<PublicUser>) -> GetByIdRes {
     GetByIdRes {
         id: area.id,
         name: area.localized_tag("name", lang),
@@ -418,6 +436,7 @@ fn get_by_id_res(area: &Area, lang: Option<&str>) -> GetByIdRes {
         website_url: area_website_url(area),
         description: area.localized_tag("description", lang),
         verified_at: area_tag(area, "verified:date"),
+        maintainers,
     }
 }
 
@@ -437,7 +456,8 @@ pub async fn get_by_id(
             Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
             _ => RestApiError::database(),
         })?;
-    Ok(Json(get_by_id_res(&area, lang)))
+    let maintainers = area_maintainers(area.id, &pool).await?;
+    Ok(Json(get_by_id_res(&area, lang, maintainers)))
 }
 
 /// Contact channels a caller may set through [`PostAreaArgs::contact`]. The
@@ -636,7 +656,8 @@ pub async fn post(auth: Auth, args: Json<PostAreaArgs>, pool: Data<MainPool>) ->
     let area = service::area::insert(tags, &pool)
         .await
         .map_err(|_| RestApiError::database())?;
-    Ok(Json(get_by_id_res(&area, None)))
+    let maintainers = area_maintainers(area.id, &pool).await?;
+    Ok(Json(get_by_id_res(&area, None, maintainers)))
 }
 
 /// Request body for `PATCH /v4/areas/{id}`. Every field is optional: omitted
@@ -821,7 +842,8 @@ pub async fn patch(
     let area = service::area::patch_tags(&area.id.to_string(), tags, &pool)
         .await
         .map_err(|_| RestApiError::database())?;
-    Ok(Json(get_by_id_res(&area, None)))
+    let maintainers = area_maintainers(area.id, &pool).await?;
+    Ok(Json(get_by_id_res(&area, None, maintainers)))
 }
 
 #[get("/saved")]
@@ -1357,6 +1379,76 @@ mod test {
         let res: GetByIdRes = test::call_and_read_body_json(&app, req).await;
         assert_eq!(res.name, "Phuket");
         assert_eq!(res.description, "A beautiful island");
+        Ok(())
+    }
+
+    #[test]
+    async fn get_by_id_returns_current_maintainers() -> Result<()> {
+        use crate::db::main::user::schema::Role;
+
+        let pool = pool();
+        let mut tags = Area::mock_tags();
+        tags.insert("name".into(), json!("Phuket"));
+        tags.insert("type".into(), json!("country"));
+        let area = db::main::area::queries::insert(tags, &pool).await?;
+
+        let admin = db::main::user::queries::insert("admin_in_area", "", &pool).await?;
+        db::main::user::queries::set_roles(admin.id, &[Role::Admin], &pool).await?;
+        db::main::user::queries::set_geofence(admin.id, &[area.id], &pool).await?;
+
+        let admin_elsewhere = db::main::user::queries::insert("admin_elsewhere", "", &pool).await?;
+        db::main::user::queries::set_roles(admin_elsewhere.id, &[Role::Admin], &pool).await?;
+        db::main::user::queries::set_geofence(admin_elsewhere.id, &[area.id + 11], &pool).await?;
+
+        let event_manager =
+            db::main::user::queries::insert("event_manager_in_area", "", &pool).await?;
+        db::main::user::queries::set_roles(event_manager.id, &[Role::EventManager], &pool).await?;
+        db::main::user::queries::set_geofence(event_manager.id, &[area.id], &pool).await?;
+
+        let area_manager =
+            db::main::user::queries::insert("area_manager_in_area", "", &pool).await?;
+        db::main::user::queries::set_roles(area_manager.id, &[Role::AreaManager], &pool).await?;
+        db::main::user::queries::set_geofence(area_manager.id, &[area.id], &pool).await?;
+
+        let non_maintainer = db::main::user::queries::insert("non_maintainer", "", &pool).await?;
+        db::main::user::queries::set_roles(non_maintainer.id, &[Role::User], &pool).await?;
+        db::main::user::queries::set_geofence(non_maintainer.id, &[area.id], &pool).await?;
+
+        let deleted_admin = db::main::user::queries::insert("deleted_admin", "", &pool).await?;
+        db::main::user::queries::set_roles(deleted_admin.id, &[Role::Admin], &pool).await?;
+        db::main::user::queries::set_geofence(deleted_admin.id, &[area.id], &pool).await?;
+        db::main::user::queries::set_deleted_at(
+            deleted_admin.id,
+            Some(OffsetDateTime::now_utc()),
+            &pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/areas").service(super::get_by_id)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri(&format!("/areas/{}", area.id))
+            .to_request();
+        let res: GetByIdRes = test::call_and_read_body_json(&app, req).await;
+
+        assert_eq!(res.maintainers.len(), 3);
+        let names: Vec<&str> = res
+            .maintainers
+            .iter()
+            .map(|user| user.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "admin_in_area",
+                "area_manager_in_area",
+                "event_manager_in_area"
+            ]
+        );
         Ok(())
     }
 

@@ -163,6 +163,13 @@ pub async fn set_geofence(id: i64, geofence: &[i64], pool: &Pool) -> Result<User
         .await?
 }
 
+pub async fn select_admins_by_geofence_area_id(area_id: i64, pool: &Pool) -> Result<Vec<User>> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_admins_by_geofence_area_id(area_id, conn))
+        .await?
+}
+
 pub async fn select_user_stats(pool: &Pool) -> Result<blocking_queries::UserStats> {
     pool.get()
         .await?

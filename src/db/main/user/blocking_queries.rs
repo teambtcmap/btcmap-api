@@ -378,6 +378,31 @@ pub fn set_geofence(id: i64, geofence: &[i64], conn: &Connection) -> Result<User
     .map_err(Into::into)
 }
 
+/// Non-deleted users holding an admin, event_manager or area_manager role whose
+/// geofence includes `area_id`.
+pub fn select_admins_by_geofence_area_id(area_id: i64, conn: &Connection) -> Result<Vec<User>> {
+    conn.prepare(&format!(
+        r#"
+            SELECT {projection}
+            FROM {TABLE}
+            WHERE {DeletedAt} IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM json_each({TABLE}.{Roles})
+                  WHERE json_each.value IN ('admin', 'event_manager', 'area_manager')
+              )
+              AND instr(
+                  ',' || replace({Geofence}, ' ', '') || ',',
+                  ',' || ?1 || ','
+              ) > 0
+            ORDER BY {Name} COLLATE NOCASE
+        "#,
+        projection = User::projection(),
+    ))?
+    .query_map(params![area_id], User::mapper())?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(Into::into)
+}
+
 pub struct UserStats {
     pub total: i64,
     pub new_1d: i64,
