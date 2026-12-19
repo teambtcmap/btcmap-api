@@ -27,4 +27,3 @@ pub mod set_user_geofence;
 pub mod set_user_tag;
 pub mod sync_elements;
 pub mod sync_unpaid_invoices;
-pub mod wallet;

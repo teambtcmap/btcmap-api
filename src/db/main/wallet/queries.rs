@@ -20,6 +20,7 @@ pub async fn select_by_id(id: i64, pool: &Pool) -> Result<Wallet> {
         .await?
 }
 
+#[allow(dead_code)]
 pub async fn insert(name: String, xpub: String, pool: &Pool) -> Result<Wallet> {
     pool.get()
         .await?
@@ -27,6 +28,7 @@ pub async fn insert(name: String, xpub: String, pool: &Pool) -> Result<Wallet> {
         .await?
 }
 
+#[allow(dead_code)]
 pub async fn update(
     id: i64,
     name: Option<String>,
@@ -39,6 +41,7 @@ pub async fn update(
         .await?
 }
 
+#[allow(dead_code)]
 pub async fn set_deleted_at(
     id: i64,
     deleted_at: Option<time::OffsetDateTime>,

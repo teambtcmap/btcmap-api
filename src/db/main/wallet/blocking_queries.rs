@@ -36,6 +36,7 @@ pub fn select_by_id(id: i64, conn: &Connection) -> Result<Wallet> {
         .map_err(Into::into)
 }
 
+#[allow(dead_code)]
 pub fn insert(name: &str, xpub: &str, conn: &Connection) -> Result<Wallet> {
     let sql = format!(
         r#"
@@ -54,6 +55,7 @@ pub fn insert(name: &str, xpub: &str, conn: &Connection) -> Result<Wallet> {
         .map_err(Into::into)
 }
 
+#[allow(dead_code)]
 pub fn update(
     id: i64,
     name: Option<&str>,
@@ -91,6 +93,7 @@ pub fn update(
         .map_err(Into::into)
 }
 
+#[allow(dead_code)]
 pub fn set_deleted_at(
     id: i64,
     deleted_at: Option<OffsetDateTime>,
