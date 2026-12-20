@@ -69,33 +69,6 @@ pub async fn select_by_osm_tag_value(
         .await?
 }
 
-pub async fn select_with_opening_hours_without_humanization(
-    limit: i64,
-    pool: &Pool,
-) -> Result<Vec<Element>> {
-    pool.get()
-        .await?
-        .interact(move |conn| {
-            blocking_queries::select_with_opening_hours_without_humanization(limit, conn)
-        })
-        .await?
-}
-
-pub async fn select_with_opening_hours_without_humanization_by_area(
-    area_id: i64,
-    limit: i64,
-    pool: &Pool,
-) -> Result<Vec<Element>> {
-    pool.get()
-        .await?
-        .interact(move |conn| {
-            blocking_queries::select_with_opening_hours_without_humanization_by_area(
-                area_id, limit, conn,
-            )
-        })
-        .await?
-}
-
 pub async fn select_active_by_area_id(area_id: i64, pool: &Pool) -> Result<Vec<Element>> {
     pool.get()
         .await?

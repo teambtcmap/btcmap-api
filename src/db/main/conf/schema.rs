@@ -17,7 +17,6 @@ pub enum Columns {
     MatrixBotPassword,
     LndInvoicesMacaroon,
     LndReadonlyMacaroon,
-    PpqKey,
     CorsOrigins,
 }
 
@@ -38,7 +37,6 @@ pub struct Conf {
     pub matrix_bot_password: String,
     pub lnd_invoices_macaroon: String,
     pub lnd_readonly_macaroon: String,
-    pub ppq_key: String,
     pub cors_origins: Vec<String>,
 }
 
@@ -55,7 +53,6 @@ impl Conf {
                 Columns::MatrixBotPassword,
                 Columns::LndInvoicesMacaroon,
                 Columns::LndReadonlyMacaroon,
-                Columns::PpqKey,
                 Columns::CorsOrigins,
             ]
             .iter()
@@ -96,7 +93,6 @@ impl Conf {
                 matrix_bot_password: row.get(Columns::MatrixBotPassword.as_ref())?,
                 lnd_invoices_macaroon: row.get(Columns::LndInvoicesMacaroon.as_ref())?,
                 lnd_readonly_macaroon: row.get(Columns::LndReadonlyMacaroon.as_ref())?,
-                ppq_key: row.get(Columns::PpqKey.as_ref())?,
                 cors_origins,
             })
         }

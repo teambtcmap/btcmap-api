@@ -155,65 +155,6 @@ pub fn select_by_osm_tag_value(
         .map_err(Into::into)
 }
 
-pub fn select_with_opening_hours_without_humanization(
-    limit: i64,
-    conn: &Connection,
-) -> Result<Vec<Element>> {
-    let sql = format!(
-        r#"
-            SELECT {projection}
-            FROM {table}
-            WHERE json_extract({overpass_data}, '$.tags.opening_hours') IS NOT NULL
-            AND json_extract({tags}, '$.opening_hours:en:human_readable') IS NULL
-            AND deleted_at IS NULL
-            ORDER BY RANDOM()
-            LIMIT ?
-        "#,
-        projection = Element::projection(),
-        table = schema::TABLE_NAME,
-        overpass_data = Columns::OverpassData.as_ref(),
-        tags = Columns::Tags.as_ref(),
-    );
-    conn.prepare(&sql)?
-        .query_map(params![limit], Element::mapper())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(Into::into)
-}
-
-pub fn select_with_opening_hours_without_humanization_by_area(
-    area_id: i64,
-    limit: i64,
-    conn: &Connection,
-) -> Result<Vec<Element>> {
-    let table = schema::TABLE_NAME;
-    let sql = format!(
-        r#"
-            SELECT {table}.{id}, {table}.{overpass_data}, {table}.{tags}, {table}.{lat}, {table}.{lon}, {table}.{created_at}, {table}.{updated_at}, {table}.{deleted_at}
-            FROM {table}
-            INNER JOIN {area_element_table} ae ON ae.element_id = {table}.id AND ae.area_id = ?1 AND ae.deleted_at IS NULL
-            WHERE json_extract({table}.{overpass_data}, '$.tags.opening_hours') IS NOT NULL
-            AND json_extract({table}.{tags}, '$.opening_hours:en:humanized') IS NULL
-            AND {table}.{deleted_at} IS NULL
-            ORDER BY RANDOM()
-            LIMIT ?2
-        "#,
-        table = table,
-        id = Columns::Id.as_ref(),
-        overpass_data = Columns::OverpassData.as_ref(),
-        tags = Columns::Tags.as_ref(),
-        lat = Columns::Lat.as_ref(),
-        lon = Columns::Lon.as_ref(),
-        created_at = Columns::CreatedAt.as_ref(),
-        updated_at = Columns::UpdatedAt.as_ref(),
-        deleted_at = Columns::DeletedAt.as_ref(),
-        area_element_table = area_element_schema::TABLE_NAME,
-    );
-    conn.prepare(&sql)?
-        .query_map(params![area_id, limit], Element::mapper())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(Into::into)
-}
-
 pub fn select_active_by_area_id(area_id: i64, conn: &Connection) -> Result<Vec<Element>> {
     let table = schema::TABLE_NAME;
     let sql = format!(

@@ -218,8 +218,6 @@ pub struct Place {
     pub telegram: Option<String>,
     #[ts(optional, type = "Record<string, string>")]
     pub localized_name: Option<Map<String, Value>>,
-    #[ts(optional, type = "Record<string, string>")]
-    pub localized_opening_hours: Option<Map<String, Value>>,
 }
 
 #[get("/search")]

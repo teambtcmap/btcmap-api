@@ -21,7 +21,6 @@ pub mod og;
 pub mod osm;
 pub mod osm_replication;
 pub mod overpass;
-pub mod ppq;
 pub mod search;
 pub mod sync;
 pub mod sync_lock;

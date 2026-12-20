@@ -59,7 +59,6 @@ pub enum RpcMethod {
     SyncElements,
     GenerateElementIcons,
     GenerateElementCategories,
-    HumanizeOpeningHours,
     GetElementIssues,
     GenerateElementCommentCounts,
     // area
@@ -542,10 +541,6 @@ pub async fn handle(
         RpcMethod::GenerateElementCategories => RpcResponse::from(
             req.id.clone(),
             super::generate_element_categories::run(params(req.params)?, &main_pool).await?,
-        ),
-        RpcMethod::HumanizeOpeningHours => RpcResponse::from(
-            req.id.clone(),
-            super::humanize_opening_hours::run(params(req.params)?, &main_pool).await?,
         ),
         RpcMethod::GetElementIssues => RpcResponse::from(
             req.id.clone(),
