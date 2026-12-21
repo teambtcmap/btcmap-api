@@ -1,7 +1,9 @@
 use rusqlite::Row;
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
-use time::OffsetDateTime;
+use time::{
+    format_description::well_known::Iso8601, macros::format_description, Date, OffsetDateTime,
+};
 
 pub const TABLE_NAME: &str = "osm_element";
 
@@ -153,5 +155,56 @@ impl OsmElement {
 
     pub fn tag(&self, name: &str) -> &Value {
         self.tags.get(name).unwrap_or(&Value::Null)
+    }
+
+    pub fn tag_str(&self, name: &str) -> &str {
+        self.tags
+            .get(name)
+            .and_then(|it| it.as_str())
+            .unwrap_or_default()
+    }
+
+    pub fn up_to_date(&self) -> bool {
+        match self.days_since_verified() {
+            Some(days) => days < 365,
+            None => false,
+        }
+    }
+
+    pub fn days_since_verified(&self) -> Option<i64> {
+        self.verification_date()
+            .map(|it| (OffsetDateTime::now_utc() - it).whole_days())
+    }
+
+    pub fn verification_date(&self) -> Option<OffsetDateTime> {
+        let mut most_recent_date = "";
+
+        for tag in [
+            "survey:date",
+            "check_date",
+            "check_date:currency:XBT",
+            "source:date",
+        ] {
+            let value = self.tag_str(tag);
+            if Date::parse(value, format_description!("[year]-[month]-[day]")).is_ok()
+                && value > most_recent_date
+            {
+                most_recent_date = value;
+            }
+        }
+
+        OffsetDateTime::parse(
+            &format!("{}T00:00:00Z", most_recent_date),
+            &Iso8601::DEFAULT,
+        )
+        .ok()
+    }
+
+    pub fn is_merchant(&self) -> bool {
+        !matches!(self.tag_str("amenity"), "atm" | "bureau_de_change",)
+    }
+
+    pub fn is_exchange(&self) -> bool {
+        matches!(self.tag_str("amenity"), "atm" | "bureau_de_change")
     }
 }

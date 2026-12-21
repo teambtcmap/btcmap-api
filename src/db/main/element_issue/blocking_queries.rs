@@ -68,8 +68,8 @@ pub fn select_ordered_by_severity(
     let sql = format!(
         r#"
                 SELECT
-                    json_extract(e.overpass_data, '$.type') AS element_osm_type,
-                    json_extract(e.overpass_data, '$.id') AS element_osm_id,
+                    e.osm_type AS element_osm_type,
+                    e.osm_id AS element_osm_id,
                     json_extract(e.overpass_data, '$.tags.name') AS element_name,
                     ei.{code} AS issue_code
                 FROM {table} ei join {element_table} e ON e.id = ei.{element_id} {area_join}

@@ -5,6 +5,20 @@ use super::{
 use crate::Result;
 use deadpool_sqlite::Pool;
 
+pub async fn select_active(pool: &Pool) -> Result<Vec<OsmElement>> {
+    pool.get()
+        .await?
+        .interact(|conn| blocking_queries::select_active(conn))
+        .await?
+}
+
+pub async fn select_active_by_area_id(area_id: i64, pool: &Pool) -> Result<Vec<OsmElement>> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_active_by_area_id(area_id, conn))
+        .await?
+}
+
 pub async fn select_by_id(id: i64, pool: &Pool) -> Result<OsmElement> {
     pool.get()
         .await?

@@ -222,8 +222,8 @@ pub fn select_area_activity(
               ON e.{element_id} = ae.{ae_element_id}
              AND e.{element_deleted_at} IS NULL
             JOIN {osm_element} oe
-              ON oe.{oe_type} = json_extract(e.{overpass_data}, '$.type')
-             AND oe.{oe_osm_id} = json_extract(e.{overpass_data}, '$.id')
+              ON oe.{oe_type} = e.{element_osm_type}
+             AND oe.{oe_osm_id} = e.{element_osm_id}
             JOIN {history} h
               ON h.{osm_type} = oe.{oe_type}
              AND h.{osm_id} = oe.{oe_osm_id}
@@ -265,6 +265,8 @@ pub fn select_area_activity(
         element = element_schema::TABLE_NAME,
         element_id = element_schema::Columns::Id.as_ref(),
         element_deleted_at = element_schema::Columns::DeletedAt.as_ref(),
+        element_osm_type = element_schema::Columns::OsmType.as_ref(),
+        element_osm_id = element_schema::Columns::OsmId.as_ref(),
         overpass_data = element_schema::Columns::OverpassData.as_ref(),
         osm_element = osm_element_schema::TABLE_NAME,
         oe_type = osm_element_schema::Columns::Type.as_ref(),

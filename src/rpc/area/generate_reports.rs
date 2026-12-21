@@ -1,5 +1,5 @@
 use crate::{
-    db::{self, main::area::schema::Area, main::element::schema::Element},
+    db::{self, main::area::schema::Area, main::osm_element::schema::OsmElement},
     Result,
 };
 use deadpool_sqlite::Pool;
@@ -44,19 +44,13 @@ pub async fn generate_reports(pool: &Pool) -> Result<usize> {
     for area in all_areas {
         let elements = match area.alias().as_str() {
             "earth" => {
-                let elements = db::main::element::queries::select_updated_since(
-                    OffsetDateTime::UNIX_EPOCH,
-                    None,
-                    false,
-                    pool,
-                )
-                .await?;
+                let elements = db::main::osm_element::queries::select_active(pool).await?;
                 info!(elements = elements.len(), "earth elements");
                 elements
             }
             _ => {
                 let elements =
-                    db::main::element::queries::select_active_by_area_id(area.id, pool).await?;
+                    db::main::osm_element::queries::select_active_by_area_id(area.id, pool).await?;
                 elements
             }
         };
@@ -73,7 +67,7 @@ pub async fn generate_reports(pool: &Pool) -> Result<usize> {
 
 async fn generate_new_report_if_necessary(
     area: &Area,
-    area_elements: Vec<Element>,
+    area_elements: Vec<OsmElement>,
     pool: &Pool,
 ) -> Result<Option<Map<String, Value>>> {
     let new_report_tags = generate_report_tags(&area_elements, &area.alias())?;
@@ -90,43 +84,40 @@ async fn generate_new_report_if_necessary(
     })
 }
 
-fn generate_report_tags(elements: &[Element], area_url_alias: &str) -> Result<Map<String, Value>> {
+fn generate_report_tags(
+    elements: &[OsmElement],
+    area_url_alias: &str,
+) -> Result<Map<String, Value>> {
     info!("Generating report tags");
 
     let atms: Vec<_> = elements
         .iter()
-        .filter(|it| it.overpass_data.tag("amenity") == "atm")
+        .filter(|it| it.tag_str("amenity") == "atm")
         .collect();
 
     let onchain_elements: Vec<_> = elements
         .iter()
-        .filter(|it| it.overpass_data.tag("payment:onchain") == "yes")
+        .filter(|it| it.tag_str("payment:onchain") == "yes")
         .collect();
 
     let lightning_elements: Vec<_> = elements
         .iter()
-        .filter(|it| it.overpass_data.tag("payment:lightning") == "yes")
+        .filter(|it| it.tag_str("payment:lightning") == "yes")
         .collect();
 
     let lightning_contactless_elements: Vec<_> = elements
         .iter()
-        .filter(|it| it.overpass_data.tag("payment:lightning_contactless") == "yes")
+        .filter(|it| it.tag_str("payment:lightning_contactless") == "yes")
         .collect();
 
     let legacy_elements: Vec<_> = elements
         .iter()
-        .filter(|it| it.overpass_data.tag("payment:bitcoin") == "yes")
+        .filter(|it| it.tag_str("payment:bitcoin") == "yes")
         .collect();
 
-    let up_to_date_elements: Vec<_> = elements
-        .iter()
-        .filter(|it| it.overpass_data.up_to_date())
-        .collect();
+    let up_to_date_elements: Vec<_> = elements.iter().filter(|it| it.up_to_date()).collect();
 
-    let outdated_elements: Vec<_> = elements
-        .iter()
-        .filter(|it| !it.overpass_data.up_to_date())
-        .collect();
+    let outdated_elements: Vec<_> = elements.iter().filter(|it| !it.up_to_date()).collect();
 
     let total_merchants: Vec<_> = elements.iter().filter(|it| it.is_merchant()).collect();
 
@@ -166,11 +157,7 @@ fn generate_report_tags(elements: &[Element], area_url_alias: &str) -> Result<Ma
 
     let verification_dates: Vec<i64> = elements
         .iter()
-        .filter_map(|it| {
-            it.overpass_data
-                .verification_date()
-                .map(|it| it.unix_timestamp())
-        })
+        .filter_map(|it| it.verification_date().map(|it| it.unix_timestamp()))
         .collect();
 
     let now = OffsetDateTime::now_utc();
@@ -207,7 +194,7 @@ async fn insert_report(area_id: i64, tags: &Map<String, Value>, pool: &Pool) -> 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{db::main::test::pool, service::overpass::OverpassElement};
+    use crate::db::main::test::pool;
     use actix_web::test;
     use serde_json::{json, Map};
     use time::{macros::date, Duration};
@@ -222,6 +209,30 @@ mod test {
             db::main::report::queries::insert(1, date!(2023 - 11 - 12), Map::new(), &pool).await?;
         }
         Ok(())
+    }
+
+    fn osm_element(id: i64, tags: Map<String, Value>) -> OsmElement {
+        OsmElement {
+            id,
+            r#type: "node".into(),
+            osm_id: id,
+            version: 1,
+            visible: true,
+            in_scope: true,
+            tags,
+            lat: 0.0,
+            lon: 0.0,
+            members: None,
+            changeset_id: None,
+            uid: None,
+            user: None,
+            edited_at: OffsetDateTime::now_utc(),
+            first_seen_at: OffsetDateTime::now_utc(),
+            last_seen_at: OffsetDateTime::now_utc(),
+            removed_at: None,
+            removal_reason: None,
+            last_sequence: 0,
+        }
     }
 
     #[test]
@@ -266,7 +277,7 @@ mod test {
           }
         });
 
-        let element_1: OverpassElement = serde_json::from_value(element_1)?;
+        let element_1_tags = element_1["tags"].as_object().cloned().ok_or("No tags")?;
 
         let element_2 = json!({
           "type": "node",
@@ -297,37 +308,19 @@ mod test {
           }
         });
 
-        let mut element_2: OverpassElement = serde_json::from_value(element_2)?;
+        let mut element_2_tags = element_2["tags"].as_object().cloned().ok_or("No tags")?;
 
         let today = OffsetDateTime::now_utc().date();
         let today_plus_year = today
             .checked_add(Duration::days(356))
             .ok_or("Date overflow")?;
-        element_2.tags.as_mut().ok_or("No tags")?.insert(
+        element_2_tags.insert(
             "check_date:currency:XBT".into(),
             today_plus_year.to_string().into(),
         );
 
-        let element_1 = Element {
-            id: 1,
-            overpass_data: element_1,
-            tags: Map::new(),
-            lat: Some(0.0),
-            lon: Some(0.0),
-            created_at: OffsetDateTime::now_utc(),
-            updated_at: OffsetDateTime::now_utc(),
-            deleted_at: None,
-        };
-        let element_2 = Element {
-            id: 2,
-            overpass_data: element_2,
-            tags: Map::new(),
-            lat: Some(0.0),
-            lon: Some(0.0),
-            created_at: OffsetDateTime::now_utc(),
-            updated_at: OffsetDateTime::now_utc(),
-            deleted_at: None,
-        };
+        let element_1 = osm_element(1, element_1_tags);
+        let element_2 = osm_element(2, element_2_tags);
         let report_tags = super::generate_report_tags(&[element_1, element_2], "")?;
 
         assert_eq!(

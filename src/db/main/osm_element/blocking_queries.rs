@@ -1,8 +1,101 @@
 use super::schema::{self, Columns, OsmElement, OsmElementInput};
+use crate::db::main::area_element::schema as area_element_schema;
+use crate::db::main::element::schema as element_schema;
 use crate::db::main::osm_element_history::schema as history_schema;
 use crate::Result;
 use rusqlite::{named_params, params, Connection, OptionalExtension};
 use time::format_description::well_known::Rfc3339;
+
+pub fn select_active(conn: &Connection) -> Result<Vec<OsmElement>> {
+    let sql = format!(
+        r#"
+            SELECT {projection}
+            FROM {table}
+            WHERE {in_scope} = 1 AND {visible} = 1
+            ORDER BY {id}
+        "#,
+        projection = OsmElement::projection(),
+        table = schema::TABLE_NAME,
+        in_scope = Columns::InScope.as_ref(),
+        visible = Columns::Visible.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.prepare(&sql)?
+        .query_map([], OsmElement::mapper())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn select_active_by_area_id(area_id: i64, conn: &Connection) -> Result<Vec<OsmElement>> {
+    let sql = format!(
+        r#"
+            SELECT
+                oe.{id},
+                oe.{type},
+                oe.{osm_id},
+                oe.{version},
+                oe.{visible},
+                oe.{in_scope},
+                oe.{tags},
+                oe.{lat},
+                oe.{lon},
+                oe.{members},
+                oe.{changeset_id},
+                oe.{uid},
+                oe.{user},
+                oe.{edited_at},
+                oe.{first_seen_at},
+                oe.{last_seen_at},
+                oe.{removed_at},
+                oe.{removal_reason},
+                oe.{last_sequence}
+            FROM {osm_element} oe
+            JOIN {element} e
+              ON e.{element_osm_type} = oe.{type}
+             AND e.{element_osm_id} = oe.{osm_id}
+             AND e.{element_deleted_at} IS NULL
+            JOIN {area_element} ae
+              ON ae.{ae_element_id} = e.{element_id}
+             AND ae.{ae_area_id} = ?1
+             AND ae.{ae_deleted_at} IS NULL
+            WHERE oe.{in_scope} = 1 AND oe.{visible} = 1
+            ORDER BY oe.{id}
+        "#,
+        id = Columns::Id.as_ref(),
+        r#type = Columns::Type.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
+        version = Columns::Version.as_ref(),
+        visible = Columns::Visible.as_ref(),
+        in_scope = Columns::InScope.as_ref(),
+        tags = Columns::Tags.as_ref(),
+        lat = Columns::Lat.as_ref(),
+        lon = Columns::Lon.as_ref(),
+        members = Columns::Members.as_ref(),
+        changeset_id = Columns::ChangesetId.as_ref(),
+        uid = Columns::Uid.as_ref(),
+        user = Columns::User.as_ref(),
+        edited_at = Columns::EditedAt.as_ref(),
+        first_seen_at = Columns::FirstSeenAt.as_ref(),
+        last_seen_at = Columns::LastSeenAt.as_ref(),
+        removed_at = Columns::RemovedAt.as_ref(),
+        removal_reason = Columns::RemovalReason.as_ref(),
+        last_sequence = Columns::LastSequence.as_ref(),
+        osm_element = schema::TABLE_NAME,
+        element = element_schema::TABLE_NAME,
+        element_id = element_schema::Columns::Id.as_ref(),
+        element_osm_type = element_schema::Columns::OsmType.as_ref(),
+        element_osm_id = element_schema::Columns::OsmId.as_ref(),
+        element_deleted_at = element_schema::Columns::DeletedAt.as_ref(),
+        area_element = area_element_schema::TABLE_NAME,
+        ae_element_id = area_element_schema::Columns::ElementId.as_ref(),
+        ae_area_id = area_element_schema::Columns::AreaId.as_ref(),
+        ae_deleted_at = area_element_schema::Columns::DeletedAt.as_ref(),
+    );
+    conn.prepare(&sql)?
+        .query_map(params![area_id], OsmElement::mapper())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
 
 pub fn select_by_id(id: i64, conn: &Connection) -> Result<OsmElement> {
     let sql = format!(
@@ -302,6 +395,7 @@ mod test {
     use crate::Result;
     use serde_json::{json, Map};
     use time::macros::datetime;
+    use time::OffsetDateTime;
 
     fn input(version: i64) -> OsmElementInput {
         let mut tags = Map::new();
@@ -376,6 +470,121 @@ mod test {
         assert!(!element.in_scope);
         assert_eq!(Some("untagged"), element.removal_reason.as_deref());
         assert!(super::select_by_osm("node", 123, &conn)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn select_active_filters_scope_and_visibility() -> Result<()> {
+        let conn = conn();
+        super::upsert(&input(1), &conn)?;
+
+        let mut removed = input(1);
+        removed.osm_id = 456;
+        removed.in_scope = false;
+        removed.removal_reason = Some("untagged".into());
+        super::upsert(&removed, &conn)?;
+
+        let mut invisible = input(1);
+        invisible.osm_id = 789;
+        invisible.visible = false;
+        super::upsert(&invisible, &conn)?;
+
+        let active = super::select_active(&conn)?;
+        assert_eq!(
+            vec![123],
+            active.iter().map(|it| it.osm_id).collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn select_active_by_area_id_joins_area_elements() -> Result<()> {
+        use crate::db::main::area::schema::Area;
+        use crate::service::overpass::OverpassElement;
+
+        let conn = conn();
+        let area_1 = crate::db::main::area::blocking_queries::insert(Area::mock_tags(), &conn)?;
+        let mut area_2_tags = Area::mock_tags();
+        area_2_tags.insert("url_alias".into(), json!("test-2"));
+        let area_2 = crate::db::main::area::blocking_queries::insert(area_2_tags, &conn)?;
+
+        let area_1_active = crate::db::main::element::blocking_queries::insert(
+            &OverpassElement::mock_with_tags(1, &[("currency:XBT", "yes")]),
+            &conn,
+        )?;
+        let area_1_dropped_link = crate::db::main::element::blocking_queries::insert(
+            &OverpassElement::mock_with_tags(2, &[("currency:XBT", "yes")]),
+            &conn,
+        )?;
+        let area_1_deleted_element = crate::db::main::element::blocking_queries::insert(
+            &OverpassElement::mock_with_tags(3, &[("currency:XBT", "yes")]),
+            &conn,
+        )?;
+        let area_2_element = crate::db::main::element::blocking_queries::insert(
+            &OverpassElement::mock_with_tags(4, &[("currency:XBT", "yes")]),
+            &conn,
+        )?;
+        let unlinked_element = crate::db::main::element::blocking_queries::insert(
+            &OverpassElement::mock_with_tags(5, &[("currency:XBT", "yes")]),
+            &conn,
+        )?;
+
+        for osm_id in 1..=5 {
+            let mut element = input(1);
+            element.osm_id = osm_id;
+            super::upsert(&element, &conn)?;
+        }
+
+        let ae_active = crate::db::main::area_element::blocking_queries::insert(
+            area_1.id,
+            area_1_active.id,
+            &conn,
+        )?;
+        let ae_dropped = crate::db::main::area_element::blocking_queries::insert(
+            area_1.id,
+            area_1_dropped_link.id,
+            &conn,
+        )?;
+        let _ae_deleted_element = crate::db::main::area_element::blocking_queries::insert(
+            area_1.id,
+            area_1_deleted_element.id,
+            &conn,
+        )?;
+        let _ae_other_area = crate::db::main::area_element::blocking_queries::insert(
+            area_2.id,
+            area_2_element.id,
+            &conn,
+        )?;
+
+        crate::db::main::area_element::blocking_queries::set_deleted_at(
+            ae_dropped.id,
+            Some(&OffsetDateTime::now_utc()),
+            &conn,
+        )?;
+        crate::db::main::element::blocking_queries::set_deleted_at(
+            area_1_deleted_element.id,
+            Some(OffsetDateTime::now_utc()),
+            &conn,
+        )?;
+
+        let results = super::select_active_by_area_id(area_1.id, &conn)?;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].osm_id, 1);
+
+        let results = super::select_active_by_area_id(area_2.id, &conn)?;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].osm_id, 4);
+
+        assert!(super::select_active_by_area_id(99, &conn)?.is_empty());
+        assert!(ae_active.deleted_at.is_none());
+        assert!(
+            crate::db::main::area_element::blocking_queries::select_by_element_id(
+                unlinked_element.id,
+                true,
+                &conn,
+            )?
+            .is_empty()
+        );
         Ok(())
     }
 

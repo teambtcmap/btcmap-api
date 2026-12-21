@@ -571,6 +571,8 @@ mod test {
                 geometry: None,
                 members: None,
             },
+            osm_type: "node".into(),
+            osm_id: 1,
             tags: Map::new(),
             lat: Some(lat),
             lon: Some(lon),

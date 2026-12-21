@@ -1,5 +1,4 @@
 use super::schema::{self, Columns, Element};
-use crate::db::main::area_element::schema::{self as area_element_schema};
 use crate::service::search::{escape_like, split_words};
 use crate::{service::overpass::OverpassElement, Result};
 use rusqlite::types::Value as SqlValue;
@@ -10,17 +9,23 @@ use time::{format_description::well_known::Rfc3339, Date, OffsetDateTime};
 pub fn insert(overpass_data: &OverpassElement, conn: &Connection) -> Result<Element> {
     let sql = format!(
         r#"
-            INSERT INTO {table} ({overpass_data}) 
-            VALUES (json(?1))
+            INSERT INTO {table} ({overpass_data}, {osm_type}, {osm_id})
+            VALUES (json(?1), ?2, ?3)
             RETURNING {projection}
         "#,
         table = schema::TABLE_NAME,
         overpass_data = Columns::OverpassData.as_ref(),
+        osm_type = Columns::OsmType.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
         projection = Element::projection(),
     );
     conn.query_row(
         &sql,
-        params![serde_json::to_string(overpass_data)?],
+        params![
+            serde_json::to_string(overpass_data)?,
+            &overpass_data.r#type,
+            overpass_data.id,
+        ],
         Element::mapper(),
     )
     .map_err(Into::into)
@@ -155,36 +160,6 @@ pub fn select_by_osm_tag_value(
         .map_err(Into::into)
 }
 
-pub fn select_active_by_area_id(area_id: i64, conn: &Connection) -> Result<Vec<Element>> {
-    let table = schema::TABLE_NAME;
-    let sql = format!(
-        r#"
-            SELECT {table}.{id}, {table}.{overpass_data}, {table}.{tags}, {table}.{lat}, {table}.{lon}, {table}.{created_at}, {table}.{updated_at}, {table}.{deleted_at}
-            FROM {table}
-            INNER JOIN {area_element_table} ae
-              ON ae.element_id = {table}.id
-             AND ae.area_id = ?1
-             AND ae.deleted_at IS NULL
-            WHERE {table}.{deleted_at} IS NULL
-            ORDER BY {table}.{updated_at}, {table}.{id}
-        "#,
-        table = table,
-        id = Columns::Id.as_ref(),
-        overpass_data = Columns::OverpassData.as_ref(),
-        tags = Columns::Tags.as_ref(),
-        lat = Columns::Lat.as_ref(),
-        lon = Columns::Lon.as_ref(),
-        created_at = Columns::CreatedAt.as_ref(),
-        updated_at = Columns::UpdatedAt.as_ref(),
-        deleted_at = Columns::DeletedAt.as_ref(),
-        area_element_table = area_element_schema::TABLE_NAME,
-    );
-    conn.prepare(&sql)?
-        .query_map(params![area_id], Element::mapper())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(Into::into)
-}
-
 pub fn select_by_id_or_osm_id(id: impl Into<String>, conn: &Connection) -> Result<Element> {
     let id: String = id.into();
     let id = id.as_str();
@@ -256,12 +231,13 @@ pub fn select_by_osm_type_and_id(
         r#"
             SELECT {projection}
             FROM {table}
-            WHERE json_extract({overpass_data}, '$.type') = ?1
-            AND json_extract({overpass_data}, '$.id') = ?2
+            WHERE {osm_type} = ?1
+            AND {osm_id} = ?2
         "#,
         projection = Element::projection(),
         table = schema::TABLE_NAME,
-        overpass_data = Columns::OverpassData.as_ref(),
+        osm_type = Columns::OsmType.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
     );
     Ok(conn.query_row(&sql, params![osm_type, osm_id], Element::mapper())?)
 }
@@ -310,14 +286,24 @@ pub fn set_overpass_data(
     let sql = format!(
         r#"
             UPDATE {table}
-            SET {overpass_data} = json(?2)
+            SET {overpass_data} = json(?2), {osm_type} = ?3, {osm_id} = ?4
             WHERE {id} = ?1
         "#,
         table = schema::TABLE_NAME,
         overpass_data = Columns::OverpassData.as_ref(),
+        osm_type = Columns::OsmType.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
         id = Columns::Id.as_ref(),
     );
-    conn.execute(&sql, params![id, serde_json::to_string(overpass_data)?,])?;
+    conn.execute(
+        &sql,
+        params![
+            id,
+            serde_json::to_string(overpass_data)?,
+            &overpass_data.r#type,
+            overpass_data.id,
+        ],
+    )?;
     select_by_id(id, conn)
 }
 
@@ -563,6 +549,7 @@ mod test {
     use crate::service::overpass::OverpassElement;
     use crate::Error;
     use crate::Result;
+    use rusqlite::params;
     use serde_json::{json, Map};
     use time::macros::datetime;
     use time::OffsetDateTime;
@@ -573,8 +560,12 @@ mod test {
         let overpass_data = OverpassElement::mock(1);
         let element = super::insert(&overpass_data, &conn)?;
         assert_eq!(overpass_data, element.overpass_data);
+        assert_eq!("node", element.osm_type);
+        assert_eq!(1, element.osm_id);
         let element = super::select_by_id(1, &conn)?;
         assert_eq!(overpass_data, element.overpass_data);
+        assert_eq!("node", element.osm_type);
+        assert_eq!(1, element.osm_id);
         Ok(())
     }
 
@@ -724,78 +715,6 @@ mod test {
     }
 
     #[test]
-    fn select_active_by_area_id() -> Result<()> {
-        let conn = conn();
-        // area_element has FK on area_id and element_id; bypass so the test can
-        // exercise the JOIN without seeding real areas.
-        conn.pragma_update(None, "foreign_keys", false)?;
-
-        let area_1_active = super::insert(&OverpassElement::mock(1), &conn)?;
-        let area_1_dropped_link = super::insert(&OverpassElement::mock(2), &conn)?;
-        let area_1_deleted_element = super::insert(&OverpassElement::mock(3), &conn)?;
-        let area_2_element = super::insert(&OverpassElement::mock(4), &conn)?;
-        let unlinked_element = super::insert(&OverpassElement::mock(5), &conn)?;
-
-        let ae_active =
-            crate::db::main::area_element::blocking_queries::insert(1, area_1_active.id, &conn)?;
-        let ae_dropped = crate::db::main::area_element::blocking_queries::insert(
-            1,
-            area_1_dropped_link.id,
-            &conn,
-        )?;
-        let _ae_deleted_element = crate::db::main::area_element::blocking_queries::insert(
-            1,
-            area_1_deleted_element.id,
-            &conn,
-        )?;
-        let _ae_other_area =
-            crate::db::main::area_element::blocking_queries::insert(2, area_2_element.id, &conn)?;
-        // No area_element for unlinked_element.
-
-        // Soft-delete the dropped link; the underlying element is still alive.
-        crate::db::main::area_element::blocking_queries::set_deleted_at(
-            ae_dropped.id,
-            Some(&OffsetDateTime::now_utc()),
-            &conn,
-        )?;
-
-        // Soft-delete the element whose link itself is still alive; this is the
-        // exact "ae deleted, e alive" and "ae alive, e deleted" pair that the
-        // report previously miscounted.
-        super::set_deleted_at(
-            area_1_deleted_element.id,
-            Some(OffsetDateTime::now_utc()),
-            &conn,
-        )?;
-
-        let results = super::select_active_by_area_id(1, &conn)?;
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id, area_1_active.id);
-
-        let results = super::select_active_by_area_id(2, &conn)?;
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].id, area_2_element.id);
-
-        // Unused area returns nothing.
-        assert!(super::select_active_by_area_id(99, &conn)?.is_empty());
-
-        // Touch ae_active so it isn't dropped by an "unused variable" lint.
-        assert!(ae_active.deleted_at.is_none());
-
-        // unlinked_element sanity: it really is unlinked.
-        assert!(
-            crate::db::main::area_element::blocking_queries::select_by_element_id(
-                unlinked_element.id,
-                true,
-                &conn
-            )?
-            .is_empty()
-        );
-
-        Ok(())
-    }
-
-    #[test]
     fn set_overpass_data() -> Result<()> {
         let conn = conn();
         let orig_data = OverpassElement::mock(1);
@@ -803,6 +722,24 @@ mod test {
         let element = super::insert(&orig_data, &conn)?;
         let element = super::set_overpass_data(element.id, &override_data, &conn)?;
         assert_eq!(override_data, element.overpass_data);
+        assert_eq!("node", element.osm_type);
+        assert_eq!(2, element.osm_id);
+        Ok(())
+    }
+
+    #[test]
+    fn updating_osm_identity_bumps_updated_at() -> Result<()> {
+        let conn = conn();
+        let element = super::insert(&OverpassElement::mock(1), &conn)?;
+        let old_updated_at = datetime!(2023-01-01 00:00 UTC);
+        super::set_updated_at(element.id, old_updated_at, &conn)?;
+        conn.execute(
+            "UPDATE element SET osm_id = 99 WHERE id = ?1",
+            params![element.id],
+        )?;
+        let element = super::select_by_id(element.id, &conn)?;
+        assert_ne!(old_updated_at, element.updated_at);
+        assert_eq!(99, element.osm_id);
         Ok(())
     }
 

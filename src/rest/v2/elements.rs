@@ -38,7 +38,7 @@ pub struct GetItem {
 impl From<Element> for GetItem {
     fn from(val: Element) -> GetItem {
         GetItem {
-            id: val.overpass_data.btcmap_id(),
+            id: val.osm_id(),
             osm_json: val.overpass_data,
             tags: val.tags,
             created_at: val.created_at,
@@ -194,7 +194,7 @@ mod test {
         )
         .await;
         let req = TestRequest::get()
-            .uri(&format!("/{}", element.overpass_data.btcmap_id()))
+            .uri(&format!("/{}", element.osm_id()))
             .to_request();
         let res: GetItem = test::call_and_read_body_json(&app, req).await;
         assert_eq!(res, element.into());

@@ -150,13 +150,13 @@ pub async fn sync_deleted_elements(
     )
     .await?
     .into_iter()
-    .filter(|it| !fresh_overpass_element_ids.contains(&it.overpass_data.btcmap_id()))
+    .filter(|it| !fresh_overpass_element_ids.contains(&it.osm_id()))
     .collect();
     let mut res = vec![];
     for absent_element in absent_elements {
         let fresh_osm_element = confirm_deleted(
-            &absent_element.overpass_data.r#type,
-            absent_element.overpass_data.id,
+            &absent_element.osm_type,
+            absent_element.osm_id,
             matrix_client,
         )
         .await?;
@@ -172,11 +172,8 @@ async fn mark_element_as_deleted(
     pool: &Pool,
 ) -> Result<ElementEvent> {
     let mut event_tags: HashMap<String, Value> = HashMap::new();
-    event_tags.insert(
-        "element_osm_type".into(),
-        element.overpass_data.r#type.clone().into(),
-    );
-    event_tags.insert("element_osm_id".into(), element.overpass_data.id.into());
+    event_tags.insert("element_osm_type".into(), element.osm_type.clone().into());
+    event_tags.insert("element_osm_id".into(), element.osm_id.into());
     event_tags.insert("element_name".into(), element.name(None).into());
     if element.tags.contains_key("areas") {
         event_tags.insert("areas".into(), element.tags["areas"].clone());
@@ -341,11 +338,8 @@ pub async fn sync_new_elements(
             db::main::element::queries::set_lat_lon(element.id, element.lat(), element.lon(), pool)
                 .await?;
         let mut event_tags: HashMap<String, Value> = HashMap::new();
-        event_tags.insert(
-            "element_osm_type".into(),
-            element.overpass_data.r#type.clone().into(),
-        );
-        event_tags.insert("element_osm_id".into(), element.overpass_data.id.into());
+        event_tags.insert("element_osm_type".into(), element.osm_type.clone().into());
+        event_tags.insert("element_osm_id".into(), element.osm_id.into());
         let event =
             db::main::element_event::queries::insert(user_id.unwrap(), element.id, "create", pool)
                 .await?;

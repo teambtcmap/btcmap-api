@@ -13,6 +13,8 @@ pub const TABLE_NAME: &str = "element";
 pub enum Columns {
     Id,
     OverpassData,
+    OsmType,
+    OsmId,
     Tags,
     Lat,
     Lon,
@@ -25,6 +27,8 @@ pub enum Columns {
 pub struct Element {
     pub id: i64,
     pub overpass_data: OverpassElement,
+    pub osm_type: String,
+    pub osm_id: i64,
     pub tags: Map<String, Value>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
@@ -40,6 +44,8 @@ impl Element {
             [
                 Columns::Id,
                 Columns::OverpassData,
+                Columns::OsmType,
+                Columns::OsmId,
                 Columns::Tags,
                 Columns::Lat,
                 Columns::Lon,
@@ -77,6 +83,8 @@ impl Element {
             Ok(Element {
                 id: row.get(Columns::Id.as_ref())?,
                 overpass_data,
+                osm_type: row.get(Columns::OsmType.as_ref())?,
+                osm_id: row.get(Columns::OsmId.as_ref())?,
                 tags,
                 lat: row.get(Columns::Lat.as_ref())?,
                 lon: row.get(Columns::Lon.as_ref())?,
@@ -114,14 +122,14 @@ impl Element {
     pub fn osm_url(&self) -> String {
         format!(
             "https://www.openstreetmap.org/{}/{}",
-            self.overpass_data.r#type, self.overpass_data.id,
+            self.osm_type, self.osm_id,
         )
     }
 
     pub fn osm_edit_url(&self) -> String {
         format!(
             "https://www.openstreetmap.org/edit?{}={}",
-            self.overpass_data.r#type, self.overpass_data.id,
+            self.osm_type, self.osm_id,
         )
     }
 
@@ -205,7 +213,7 @@ impl Element {
     }
 
     pub fn osm_id(&self) -> String {
-        self.overpass_data.btcmap_id()
+        format!("{}:{}", self.osm_type, self.osm_id)
     }
 
     pub fn boosted_until(&self) -> Option<OffsetDateTime> {
@@ -446,6 +454,8 @@ mod tests {
         let element = Element {
             id: 1,
             overpass_data: OverpassElement::mock(1),
+            osm_type: "node".into(),
+            osm_id: 1,
             tags: Map::new(),
             lat: None,
             lon: None,
@@ -463,6 +473,8 @@ mod tests {
         let element = Element {
             id: 1,
             overpass_data: OverpassElement::mock(1),
+            osm_type: "node".into(),
+            osm_id: 1,
             tags,
             lat: None,
             lon: None,
@@ -485,6 +497,8 @@ mod tests {
         let element = Element {
             id: 1,
             overpass_data: OverpassElement::mock(1),
+            osm_type: "node".into(),
+            osm_id: 1,
             tags,
             lat: None,
             lon: None,
