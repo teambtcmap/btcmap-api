@@ -148,6 +148,112 @@ pub fn select_all_states(conn: &Connection) -> Result<Vec<(String, i64, bool)>> 
         .map_err(Into::into)
 }
 
+/// Copies coordinates for ways and relations from the legacy `element` table
+/// where they were still unresolved (`lat`/`lon` = 0). Active legacy rows are
+/// preferred over deleted ones when more than one matches. Returns the number
+/// of updated `osm_element` rows.
+pub fn backfill_coordinates_from_element(conn: &Connection) -> Result<usize> {
+    let sql = format!(
+        r#"
+            UPDATE {osm_element}
+            SET {lat} = e.element_lat,
+                {lon} = e.element_lon
+            FROM (
+                SELECT
+                    {osm_type},
+                    {osm_id},
+                    {element_lat} AS element_lat,
+                    {element_lon} AS element_lon,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY {osm_type}, {osm_id}
+                        ORDER BY ({deleted_at} IS NULL) DESC, {id} DESC
+                    ) AS rn
+                FROM {element}
+                WHERE {element_lat} IS NOT NULL AND {element_lon} IS NOT NULL
+            ) e
+            WHERE e.rn = 1
+              AND e.{osm_type} = {osm_element}.{type}
+              AND e.{osm_id} = {osm_element}.{osm_id}
+              AND {osm_element}.{type} IN ('way', 'relation')
+              AND {osm_element}.{lat} = 0
+              AND {osm_element}.{lon} = 0
+        "#,
+        osm_element = schema::TABLE_NAME,
+        r#type = Columns::Type.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
+        lat = Columns::Lat.as_ref(),
+        lon = Columns::Lon.as_ref(),
+        element = element_schema::TABLE_NAME,
+        osm_type = element_schema::Columns::OsmType.as_ref(),
+        element_lat = element_schema::Columns::Lat.as_ref(),
+        element_lon = element_schema::Columns::Lon.as_ref(),
+        deleted_at = element_schema::Columns::DeletedAt.as_ref(),
+        id = element_schema::Columns::Id.as_ref(),
+    );
+    Ok(conn.execute(&sql, [])?)
+}
+
+/// Active, visible ways and relations whose center coordinates have not been
+/// resolved yet. Returns `(type, osm_id, version)`.
+pub fn select_pending_coordinates(conn: &Connection) -> Result<Vec<(String, i64, i64)>> {
+    let sql = format!(
+        r#"
+            SELECT {type}, {osm_id}, {version}
+            FROM {table}
+            WHERE {in_scope} = 1
+              AND {visible} = 1
+              AND {type} IN ('way', 'relation')
+              AND {lat} = 0
+              AND {lon} = 0
+            ORDER BY {id}
+        "#,
+        table = schema::TABLE_NAME,
+        r#type = Columns::Type.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
+        version = Columns::Version.as_ref(),
+        in_scope = Columns::InScope.as_ref(),
+        visible = Columns::Visible.as_ref(),
+        lat = Columns::Lat.as_ref(),
+        lon = Columns::Lon.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.prepare(&sql)?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+/// Stores resolved coordinates for an element, but only if the row is still at
+/// the resolved version and still unresolved. Returns whether a row changed.
+pub fn set_coordinates(
+    r#type: &str,
+    osm_id: i64,
+    version: i64,
+    lat: f64,
+    lon: f64,
+    conn: &Connection,
+) -> Result<bool> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {lat} = ?4, {lon} = ?5
+            WHERE {type} = ?1
+              AND {osm_id} = ?2
+              AND {version} = ?3
+              AND {lat} = 0
+              AND {lon} = 0
+        "#,
+        table = schema::TABLE_NAME,
+        r#type = Columns::Type.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
+        version = Columns::Version.as_ref(),
+        lat = Columns::Lat.as_ref(),
+        lon = Columns::Lon.as_ref(),
+    );
+    let updated = conn.execute(&sql, params![r#type, osm_id, version, lat, lon])?;
+    Ok(updated == 1)
+}
+
 /// Rebuilds the current-element projection from the immutable history. Used
 /// when a history-only seed has been imported and `osm_element` is empty.
 pub fn rebuild_from_history(conn: &Connection) -> Result<usize> {
@@ -685,6 +791,114 @@ mod test {
         assert!(!element.in_scope);
         assert_eq!(Some("untagged"), element.removal_reason.as_deref());
         assert_eq!(Some(version.edited_at), element.removed_at);
+        Ok(())
+    }
+
+    fn legacy_element(
+        r#type: &str,
+        osm_id: i64,
+        lat: f64,
+        lon: f64,
+        conn: &rusqlite::Connection,
+    ) -> Result<()> {
+        use crate::service::overpass::OverpassElement;
+
+        let mut overpass = OverpassElement::mock(osm_id);
+        overpass.r#type = r#type.into();
+        let element = crate::db::main::element::blocking_queries::insert(&overpass, conn)?;
+        crate::db::main::element::blocking_queries::set_lat_lon(element.id, lat, lon, conn)?;
+        Ok(())
+    }
+
+    #[test]
+    fn backfill_coordinates_from_element_copies_non_node_centers() -> Result<()> {
+        let conn = conn();
+        for (r#type, osm_id) in [("node", 101), ("way", 100), ("relation", 200)] {
+            let mut element = input(1);
+            element.r#type = r#type.into();
+            element.osm_id = osm_id;
+            element.lat = 0.0;
+            element.lon = 0.0;
+            super::upsert(&element, &conn)?;
+        }
+        legacy_element("node", 101, 5.0, 6.0, &conn)?;
+        legacy_element("way", 100, 12.0, 22.0, &conn)?;
+        legacy_element("relation", 200, -3.0, 4.5, &conn)?;
+
+        assert_eq!(2, super::backfill_coordinates_from_element(&conn)?);
+        let way = super::select_by_osm("way", 100, &conn)?.unwrap();
+        assert_eq!((12.0, 22.0), (way.lat, way.lon));
+        let relation = super::select_by_osm("relation", 200, &conn)?.unwrap();
+        assert_eq!((-3.0, 4.5), (relation.lat, relation.lon));
+        let node = super::select_by_osm("node", 101, &conn)?.unwrap();
+        assert_eq!((0.0, 0.0), (node.lat, node.lon));
+        assert_eq!(0, super::backfill_coordinates_from_element(&conn)?);
+        Ok(())
+    }
+
+    #[test]
+    fn select_pending_coordinates_lists_only_active_unresolved_non_nodes() -> Result<()> {
+        let conn = conn();
+        let mut pending_way = input(1);
+        pending_way.r#type = "way".into();
+        pending_way.osm_id = 1;
+        pending_way.lat = 0.0;
+        pending_way.lon = 0.0;
+        super::upsert(&pending_way, &conn)?;
+
+        let mut resolved_way = pending_way.clone();
+        resolved_way.osm_id = 2;
+        resolved_way.lat = 1.0;
+        resolved_way.lon = 2.0;
+        super::upsert(&resolved_way, &conn)?;
+
+        let mut unresolved_node = input(1);
+        unresolved_node.osm_id = 3;
+        unresolved_node.lat = 0.0;
+        unresolved_node.lon = 0.0;
+        super::upsert(&unresolved_node, &conn)?;
+
+        let mut removed_way = pending_way.clone();
+        removed_way.osm_id = 4;
+        removed_way.in_scope = false;
+        removed_way.removal_reason = Some("untagged".into());
+        super::upsert(&removed_way, &conn)?;
+
+        let mut invisible_way = pending_way.clone();
+        invisible_way.osm_id = 5;
+        invisible_way.visible = false;
+        super::upsert(&invisible_way, &conn)?;
+
+        assert_eq!(
+            vec![("way".to_string(), 1, 1)],
+            super::select_pending_coordinates(&conn)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn set_coordinates_guards_version_and_marks_resolved() -> Result<()> {
+        let conn = conn();
+        let mut way = input(2);
+        way.r#type = "way".into();
+        way.osm_id = 7;
+        way.lat = 0.0;
+        way.lon = 0.0;
+        super::upsert(&way, &conn)?;
+
+        assert!(!super::set_coordinates("way", 7, 1, 1.0, 2.0, &conn)?);
+        assert!(super::set_coordinates("way", 7, 2, 3.0, 4.0, &conn)?);
+        assert!(!super::set_coordinates("way", 7, 2, 5.0, 6.0, &conn)?);
+        let element = super::select_by_osm("way", 7, &conn)?.unwrap();
+        assert_eq!((3.0, 4.0), (element.lat, element.lon));
+
+        let mut newer = way;
+        newer.version = 3;
+        super::upsert(&newer, &conn)?;
+        assert_eq!(
+            vec![("way".to_string(), 7, 3)],
+            super::select_pending_coordinates(&conn)?
+        );
         Ok(())
     }
 }

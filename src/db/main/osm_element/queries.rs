@@ -48,6 +48,37 @@ pub async fn rebuild_if_empty(pool: &Pool) -> Result<Option<usize>> {
         .await?
 }
 
+pub async fn backfill_coordinates_from_element(pool: &Pool) -> Result<usize> {
+    pool.get()
+        .await?
+        .interact(|conn| blocking_queries::backfill_coordinates_from_element(conn))
+        .await?
+}
+
+pub async fn select_pending_coordinates(pool: &Pool) -> Result<Vec<(String, i64, i64)>> {
+    pool.get()
+        .await?
+        .interact(|conn| blocking_queries::select_pending_coordinates(conn))
+        .await?
+}
+
+pub async fn set_coordinates(
+    r#type: &str,
+    osm_id: i64,
+    version: i64,
+    lat: f64,
+    lon: f64,
+    pool: &Pool,
+) -> Result<bool> {
+    let r#type = r#type.to_string();
+    pool.get()
+        .await?
+        .interact(move |conn| {
+            blocking_queries::set_coordinates(&r#type, osm_id, version, lat, lon, conn)
+        })
+        .await?
+}
+
 pub async fn upsert(input: OsmElementInput, pool: &Pool) -> Result<Option<OsmElement>> {
     pool.get()
         .await?

@@ -38,7 +38,11 @@ One row per `(type, osm_id)`. Fields:
 
 - `type`, `osm_id` — stable OSM identity.
 - `version`, `visible`, `tags`, `lat`, `lon`, `members`, `changeset_id`, `uid`,
-  `user`, `edited_at` — copied from the latest version.
+  `user`, `edited_at` — copied from the latest version. Node `lat`/`lon` come
+  from the replication diff. Ways and relations get a bbox center from the OSM
+  Editing API (`/api/0.6/{type}/{id}/full.json`) in a rate-limited background
+  pass; existing rows are backfilled from the legacy `element` table on
+  startup, and unresolved rows keep `lat = lon = 0`.
 - `in_scope` — whether the latest version matches the scope predicate.
 - `removed_at`, `removal_reason` — when/why it stopped being in scope
   (`untagged` or `deleted`). Cleared when it comes back.
@@ -266,10 +270,11 @@ exposed.
 
 ## Limitations
 
-- Ways and relations are stored with `lat`/`lon = 0`; their `members` are kept
-  for a future geometry pass. Node geometry is complete.
+- Ways and relations resolve `lat`/`lon` lazily through the OSM Editing API;
+  unresolved rows keep `lat`/`lon = 0`, and `members` is still retained. Node
+  geometry is complete.
 - Historical geometry for ways/relations is not reconstructible from this
-  mirror alone.
+  mirror alone; only the current projection is resolved.
 - The feed starts on 2012-09-13 (daily). Tags that predate that and were never
   edited afterwards are not discoverable.
 - Changeset metadata is not ingested yet; versions carry `changeset_id` for a

@@ -16,7 +16,7 @@ use quick_xml::{Reader, XmlVersion};
 use reqwest::Client;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -39,6 +39,12 @@ const POLL_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(300);
 const INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
+
+/// Ways and relations get their coordinates from the OSM Editing API in small,
+/// rate-limited batches. The volume is a few elements per day in steady state.
+const COORD_BATCH_SIZE: usize = 25;
+const COORD_REQUEST_INTERVAL: Duration = Duration::from_millis(500);
+const COORD_IDLE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Hardcoded tiering relative to the current wall clock:
 /// - data older than 7 days is replayed from the daily feed
@@ -214,6 +220,18 @@ fn read_snapshot_sql(path: &Path) -> Result<String> {
 }
 
 async fn run(pool: MainPool, shutdown: CancellationToken) {
+    match osm_element::queries::backfill_coordinates_from_element(&pool).await {
+        Ok(0) => {}
+        Ok(updated) => info!(
+            updated,
+            "osm replication: backfilled way/relation coordinates from element table"
+        ),
+        Err(err) => error!(
+            %err,
+            "osm replication: failed to backfill way/relation coordinates from element table"
+        ),
+    }
+
     let client = match http::client_with_timeout_and_user_agent(HTTP_TIMEOUT, USER_AGENT) {
         Ok(client) => client,
         Err(err) => {
@@ -247,6 +265,12 @@ async fn run(pool: MainPool, shutdown: CancellationToken) {
         known_elements = known.len(),
         "osm replication: loaded known element set"
     );
+
+    let coordinate_pool = pool.clone();
+    let coordinate_shutdown = shutdown.clone();
+    let coordinate_task = tokio::spawn(async move {
+        resolve_coordinates_loop(coordinate_pool, coordinate_shutdown).await;
+    });
 
     let mut backoff = INITIAL_BACKOFF;
     let mut was_behind = false;
@@ -297,6 +321,133 @@ async fn run(pool: MainPool, shutdown: CancellationToken) {
             }
         }
     }
+
+    let _ = coordinate_task.await;
+}
+
+async fn resolve_coordinates_loop(pool: MainPool, shutdown: CancellationToken) {
+    let client = match crate::service::osm::api_client() {
+        Ok(client) => client,
+        Err(err) => {
+            error!(
+                %err,
+                "osm replication: failed to build OSM API client; coordinate resolver disabled"
+            );
+            return;
+        }
+    };
+    let mut failed = HashSet::new();
+    let mut backoff = INITIAL_BACKOFF;
+
+    loop {
+        if shutdown.is_cancelled() {
+            break;
+        }
+        match resolve_pending_coordinates(
+            &pool,
+            &client,
+            crate::service::osm::OSM_API_BASE_URL,
+            &shutdown,
+            &mut failed,
+        )
+        .await
+        {
+            Ok(0) => {
+                backoff = INITIAL_BACKOFF;
+                if sleep_or_shutdown(COORD_IDLE_INTERVAL, &shutdown).await {
+                    break;
+                }
+            }
+            Ok(resolved) => {
+                backoff = INITIAL_BACKOFF;
+                info!(
+                    resolved,
+                    "osm replication: resolved way/relation coordinates"
+                );
+            }
+            Err(err) => {
+                error!(
+                    %err,
+                    backoff_secs = backoff.as_secs(),
+                    "osm replication: coordinate resolution failed; retrying"
+                );
+                if sleep_or_shutdown(backoff, &shutdown).await {
+                    break;
+                }
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+            }
+        }
+    }
+}
+
+async fn resolve_pending_coordinates(
+    pool: &Pool,
+    client: &Client,
+    base_url: &str,
+    shutdown: &CancellationToken,
+    failed: &mut HashSet<(String, i64, i64)>,
+) -> Result<usize> {
+    let pending = osm_element::queries::select_pending_coordinates(pool).await?;
+    let mut resolved = 0usize;
+    let mut attempted = 0usize;
+
+    for (r#type, osm_id, version) in pending {
+        if shutdown.is_cancelled() {
+            break;
+        }
+        let key = (r#type.clone(), osm_id, version);
+        if failed.contains(&key) {
+            continue;
+        }
+        if attempted >= COORD_BATCH_SIZE {
+            break;
+        }
+        if attempted > 0 && sleep_or_shutdown(COORD_REQUEST_INTERVAL, shutdown).await {
+            break;
+        }
+        attempted += 1;
+
+        match crate::service::osm::get_element_center_with_client(client, base_url, &r#type, osm_id)
+            .await
+        {
+            Ok(Some(center)) => {
+                if osm_element::queries::set_coordinates(
+                    &r#type, osm_id, version, center.lat, center.lon, pool,
+                )
+                .await?
+                {
+                    resolved += 1;
+                    info!(
+                        osm_type = r#type.as_str(),
+                        osm_id,
+                        version,
+                        lat = center.lat,
+                        lon = center.lon,
+                        "osm replication: resolved way/relation coordinates"
+                    );
+                }
+            }
+            Ok(None) => {
+                info!(
+                    osm_type = r#type.as_str(),
+                    osm_id, version, "osm replication: way/relation geometry not found; skipping"
+                );
+                failed.insert(key);
+            }
+            Err(err) => {
+                error!(
+                    %err,
+                    osm_type = r#type.as_str(),
+                    osm_id,
+                    version,
+                    "osm replication: failed to fetch way/relation geometry"
+                );
+                return Err(err);
+            }
+        }
+    }
+
+    Ok(resolved)
 }
 
 enum Tick {
@@ -1586,6 +1737,128 @@ COMMIT;
         }
 
         std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    fn way_input(osm_id: i64) -> crate::db::main::osm_element::schema::OsmElementInput {
+        let mut tags = Map::new();
+        tags.insert("currency:XBT".into(), json!("yes"));
+        crate::db::main::osm_element::schema::OsmElementInput {
+            r#type: "way".into(),
+            osm_id,
+            version: 1,
+            visible: true,
+            in_scope: true,
+            tags,
+            lat: 0.0,
+            lon: 0.0,
+            members: Some(json!({"nodes": [1, 2]})),
+            changeset_id: Some(100),
+            uid: Some(1),
+            user: Some("alice".into()),
+            edited_at: datetime!(2026-01-01 00:00 UTC),
+            removed_at: None,
+            removal_reason: None,
+            last_sequence: 1,
+        }
+    }
+
+    #[actix_web::test]
+    async fn resolve_pending_coordinates_fetches_and_updates_way() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let pool = pool();
+        osm_element::queries::upsert(way_input(123), &pool).await?;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap();
+            let request = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = r#"{
+                "version": "0.6",
+                "elements": [
+                    {"type": "node", "id": 1, "lat": 10.0, "lon": 20.0},
+                    {"type": "node", "id": 2, "lat": 14.0, "lon": 24.0},
+                    {"type": "way", "id": 123, "nodes": [1, 2]}
+                ]
+            }"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            request
+        });
+
+        let client = crate::service::osm::api_client()?;
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let mut failed = std::collections::HashSet::new();
+        let base_url = format!("http://{addr}/api/0.6");
+        let resolved =
+            super::resolve_pending_coordinates(&pool, &client, &base_url, &shutdown, &mut failed)
+                .await?;
+        assert_eq!(1, resolved);
+
+        let element = osm_element::queries::select_by_osm("way", 123, &pool)
+            .await?
+            .unwrap();
+        assert_eq!((12.0, 22.0), (element.lat, element.lon));
+        assert!(failed.is_empty());
+        assert_eq!(
+            Vec::<(&str, i64, i64)>::new(),
+            osm_element::queries::select_pending_coordinates(&pool)
+                .await?
+                .iter()
+                .map(|(t, id, v)| (t.as_str(), *id, *v))
+                .collect::<Vec<_>>()
+        );
+
+        let request = server.await.unwrap();
+        assert!(request.starts_with("GET /api/0.6/way/123/full.json"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("user-agent: btcmap-api/1.0"));
+        Ok(())
+    }
+
+    #[actix_web::test]
+    async fn resolve_pending_coordinates_skips_missing_geometry() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let pool = pool();
+        osm_element::queries::upsert(way_input(456), &pool).await?;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await.unwrap();
+            socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+
+        let client = crate::service::osm::api_client()?;
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let mut failed = std::collections::HashSet::new();
+        let base_url = format!("http://{addr}/api/0.6");
+        let resolved =
+            super::resolve_pending_coordinates(&pool, &client, &base_url, &shutdown, &mut failed)
+                .await?;
+        assert_eq!(0, resolved);
+        assert!(failed.contains(&("way".to_string(), 456, 1)));
+        let element = osm_element::queries::select_by_osm("way", 456, &pool)
+            .await?
+            .unwrap();
+        assert_eq!((0.0, 0.0), (element.lat, element.lon));
         Ok(())
     }
 }
