@@ -3,6 +3,7 @@ use super::blocking_queries::InsertArgs;
 use super::schema::{PlaceImage, PlaceImageMeta};
 use crate::Result;
 use deadpool_sqlite::Pool;
+use std::collections::HashMap;
 
 pub async fn insert(args: InsertArgs, pool: &Pool) -> Result<PlaceImage> {
     pool.get()
@@ -79,5 +80,13 @@ pub async fn delete(id: i64, pool: &Pool) -> Result<usize> {
     pool.get()
         .await?
         .interact(move |conn| blocking_queries::delete(id, conn))
+        .await?
+}
+
+pub async fn select_cover_ids_by_type(r#type: &str, pool: &Pool) -> Result<HashMap<i64, i64>> {
+    let r#type = r#type.to_owned();
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_cover_ids_by_type(&r#type, conn))
         .await?
 }

@@ -148,6 +148,11 @@ pub struct SearchedPlace {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "Record<string, string>")]
     pub localized_name: Option<Map<String, Value>>,
+    /// First community photo in gallery order, served by
+    /// `GET /v4/places/{id}/images/{photo_id}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub photo_id: Option<i64>,
 }
 
 /// Type-export-only description of the dynamic place responses.
@@ -221,7 +226,11 @@ pub struct Place {
 }
 
 #[get("/search")]
-pub async fn search(args: Query<SearchArgs>, pool: Data<MainPool>) -> Res<Vec<SearchedPlace>> {
+pub async fn search(
+    args: Query<SearchArgs>,
+    pool: Data<MainPool>,
+    image_pool: Data<ImagePool>,
+) -> Res<Vec<SearchedPlace>> {
     let lat = args.lat.unwrap_or(0.0);
     let lon = args.lon.unwrap_or(0.0);
     let radius_km = args.radius_km.unwrap_or(100_000.0);
@@ -299,7 +308,25 @@ pub async fn search(args: Query<SearchArgs>, pool: Data<MainPool>) -> Res<Vec<Se
         }
     }
 
-    Ok(Json(matches.into_iter().map(Into::into).collect()))
+    let covers = db::image::place::queries::select_cover_ids_by_type(
+        super::place_images::IMAGE_TYPE,
+        &image_pool,
+    )
+    .await
+    .map_err(|_| RestApiError::database())?;
+
+    Ok(Json(
+        matches
+            .into_iter()
+            .map(|it| {
+                let photo_id = covers.get(&it.id).copied();
+                SearchedPlace {
+                    photo_id,
+                    ..it.into()
+                }
+            })
+            .collect(),
+    ))
 }
 
 impl From<Element> for SearchedPlace {
@@ -348,6 +375,7 @@ impl From<Element> for SearchedPlace {
             image: it.image(),
             payment_provider: it.payment_provider(),
             localized_name,
+            photo_id: None,
         }
     }
 }
@@ -671,6 +699,62 @@ mod test {
         let res: Vec<JsonObject> = test::call_and_read_body_json(&app, req).await;
         assert_eq!(1, res.len());
         assert_eq!(element.id, res.first().unwrap()["id"].as_i64().unwrap());
+        Ok(())
+    }
+
+    #[test]
+    async fn search_attaches_first_user_photo() -> Result<()> {
+        let pool = pool();
+        let image_pool = db::image::test::pool();
+        let mut places = vec![];
+        for id in [1, 2] {
+            let place =
+                db::main::element::queries::insert(OverpassElement::mock(id), &pool).await?;
+            places.push(db::main::element::queries::set_lat_lon(place.id, 0.0, 0.0, &pool).await?);
+        }
+        let (with_photo, without_photo) = (&places[0], &places[1]);
+        let photo = |place_id: i64, r#type: &str| db::image::place::blocking_queries::InsertArgs {
+            place_id,
+            r#type: r#type.to_string(),
+            image_data: vec![1, 2, 3],
+            width: 10,
+            height: 10,
+            size_bytes: 3,
+            created_by: None,
+        };
+        let first = db::image::place::queries::insert(photo(with_photo.id, "user"), &image_pool)
+            .await?
+            .id;
+        let second = db::image::place::queries::insert(photo(with_photo.id, "user"), &image_pool)
+            .await?
+            .id;
+        // Without positions the newest photo would come first
+        db::image::place::queries::set_positions(
+            with_photo.id,
+            "user",
+            vec![first, second],
+            &image_pool,
+        )
+        .await?;
+        db::image::place::queries::insert(photo(without_photo.id, "report"), &image_pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .app_data(Data::new(image_pool))
+                .service(super::search),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri("/search?lat=0&lon=0&radius_km=1")
+            .to_request();
+        let res: Vec<JsonObject> = test::call_and_read_body_json(&app, req).await;
+        let photo_of = |id: i64| {
+            res.iter()
+                .find(|it| it["id"].as_i64() == Some(id))
+                .map(|it| it.get("photo_id").and_then(Value::as_i64))
+        };
+        assert_eq!(Some(Some(first)), photo_of(with_photo.id));
+        assert_eq!(Some(None), photo_of(without_photo.id));
         Ok(())
     }
 

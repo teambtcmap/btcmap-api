@@ -29,7 +29,7 @@ use tracing::info;
 
 /// Image type used for photos uploaded directly by signed-in users (as opposed
 /// to `report` evidence, which is tied to a place report).
-const IMAGE_TYPE: &str = "user";
+pub const IMAGE_TYPE: &str = "user";
 
 #[derive(Deserialize)]
 pub struct GetListArgs {

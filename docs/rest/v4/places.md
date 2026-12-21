@@ -123,6 +123,10 @@ This method has two main use cases:
 | `tag_name`         | String | `payment:coinos` | OSM tag.                                                         |
 | `tag_value`        | String | `yes`            | OSM tag.                                                         |
 
+#### Response
+
+Each place carries `photo_id` when it has community photos: the id of the first one in gallery order. Fetch it with `GET /v4/places/{id}/images/{photo_id}` (add `w`/`h` for a thumbnail). Places without photos leave the field out.
+
 #### Examples
 
 ##### Search Places by Payment Provider

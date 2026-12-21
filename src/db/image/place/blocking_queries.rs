@@ -3,6 +3,7 @@ use crate::Result;
 use rusqlite::{params, Connection, TransactionBehavior};
 use schema::Columns::*;
 use schema::TABLE_NAME as TABLE;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 pub struct InsertArgs {
@@ -103,6 +104,28 @@ pub fn select_by_place_id_and_type(
     ))?
     .query_map(params![place_id, r#type], PlaceImageMeta::mapper())?
     .collect::<Result<Vec<_>, _>>()
+    .map_err(Into::into)
+}
+
+// First image of each place in gallery order (the same order as
+// `select_by_place_id_and_type`), keyed by place id.
+pub fn select_cover_ids_by_type(r#type: &str, conn: &Connection) -> Result<HashMap<i64, i64>> {
+    conn.prepare(&format!(
+        r#"
+            SELECT {PlaceId}, {Id}
+            FROM (
+                SELECT {PlaceId}, {Id}, ROW_NUMBER() OVER (
+                    PARTITION BY {PlaceId}
+                    ORDER BY {Position} IS NULL, {Position}, {Id} DESC
+                ) AS rank
+                FROM {TABLE}
+                WHERE {Type} = ?1
+            )
+            WHERE rank = 1
+        "#
+    ))?
+    .query_map(params![r#type], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect::<Result<HashMap<_, _>, _>>()
     .map_err(Into::into)
 }
 
@@ -421,6 +444,29 @@ mod test {
             .collect();
         assert_eq!(vec![b, a, c], ids);
 
+        Ok(())
+    }
+
+    #[test]
+    fn select_cover_ids_by_type_follows_gallery_order() -> Result<()> {
+        let mut conn = conn();
+        let a = insert(1, "user", &conn)?;
+        let b = insert(1, "user", &conn)?;
+        insert(1, "report", &conn)?;
+        let c = insert(2, "user", &conn)?;
+        insert(3, "report", &conn)?;
+
+        // Unordered: newest first
+        let covers = super::select_cover_ids_by_type("user", &conn)?;
+        assert_eq!(2, covers.len());
+        assert_eq!(Some(&b), covers.get(&1));
+        assert_eq!(Some(&c), covers.get(&2));
+        assert_eq!(None, covers.get(&3));
+
+        // Ordered: position wins
+        assert!(super::set_positions(1, "user", &[a, b], &mut conn)?);
+        let covers = super::select_cover_ids_by_type("user", &conn)?;
+        assert_eq!(Some(&a), covers.get(&1));
         Ok(())
     }
 
