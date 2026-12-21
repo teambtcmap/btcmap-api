@@ -18,6 +18,9 @@ This document describes the endpoints for interacting with users in REST API v4.
 - [Get Linked Nostr Identity](#get-linked-nostr-identity)
 - [Link Nostr Identity](#link-nostr-identity)
 - [Unlink Nostr Identity](#unlink-nostr-identity)
+- [Get Linked OpenStreetMap Identity](#get-linked-openstreetmap-identity)
+- [Link OpenStreetMap Identity](#link-openstreetmap-identity)
+- [Unlink OpenStreetMap Identity](#unlink-openstreetmap-identity)
 - [List My Place Images](#list-my-place-images)
 - [List My Events](#list-my-events)
 - [List My Comments](#list-my-comments)
@@ -191,7 +194,9 @@ curl https://api.btcmap.org/v4/users/me \
   "saved_places": [{"id": 1, "name": "Bitcoin Cafe"}],
   "saved_areas": [{"id": 2, "name": "Downtown District"}],
   "geofence": [],
-  "npub": "npub1..."
+  "npub": "npub1...",
+  "osm_id": null,
+  "osm_username": null
 }
 ```
 
@@ -205,6 +210,8 @@ curl https://api.btcmap.org/v4/users/me \
 | saved_areas | Array | List of saved areas with `id` and `name` fields |
 | geofence | Array of Numbers | Area IDs the user is restricted to when acting as an event manager. Empty means unrestricted. |
 | npub  | String \| null | Bech32 npub of the linked Nostr identity, or `null` if none is linked |
+| osm_id | Number \| null | Numeric OpenStreetMap user id linked to the account, or `null` |
+| osm_username | String \| null | OpenStreetMap display name cached at link/login time, or `null` |
 
 ### Create User
 
@@ -295,7 +302,9 @@ curl 'https://api.btcmap.org/v4/users?query=na&limit=50' \
     "roles": ["user"],
     "created_at": "2024-01-01T00:00:00Z",
     "geofence": [],
-    "npub": "npub1..."
+    "npub": "npub1...",
+    "osm_id": 12345,
+    "osm_username": "Mapper"
   }
 ]
 ```
@@ -309,6 +318,8 @@ curl 'https://api.btcmap.org/v4/users?query=na&limit=50' \
 | created_at | String | RFC 3339 creation timestamp |
 | geofence | Array of Numbers | Area IDs the user is restricted to when acting as an event manager. Empty means unrestricted. |
 | npub  | String | Bech32 npub of the linked Nostr identity; omitted when none is linked |
+| osm_id | Number | Numeric OpenStreetMap user id; omitted when none is linked |
+| osm_username | String | OpenStreetMap display name; omitted when none is linked |
 
 ### Update User
 
@@ -358,7 +369,9 @@ curl -X PATCH https://api.btcmap.org/v4/users/124 \
   "roles": ["user", "event_manager"],
   "created_at": "2024-01-01T00:00:00Z",
   "geofence": [3, 7],
-  "npub": "npub1..."
+  "npub": "npub1...",
+  "osm_id": 12345,
+  "osm_username": "Mapper"
 }
 ```
 
@@ -371,6 +384,8 @@ curl -X PATCH https://api.btcmap.org/v4/users/124 \
 | created_at | String | RFC 3339 creation timestamp |
 | geofence | Array of Numbers | Updated area IDs the user is restricted to when acting as an event manager. Empty means unrestricted. |
 | npub  | String | Bech32 npub of the linked Nostr identity; omitted when none is linked |
+| osm_id | Number | Numeric OpenStreetMap user id; omitted when none is linked |
+| osm_username | String | OpenStreetMap display name; omitted when none is linked |
 
 ### Create Token
 
@@ -411,7 +426,9 @@ curl -X POST https://api.btcmap.org/v4/users/satoshi/tokens \
     "saved_places": [{"id": 1, "name": "Bitcoin Cafe"}],
     "saved_areas": [{"id": 2, "name": "Downtown District"}],
     "geofence": [],
-    "npub": null
+    "npub": null,
+    "osm_id": null,
+    "osm_username": null
   }
 }
 ```
@@ -497,7 +514,9 @@ Returns the authenticated user (same shape as [Get Authenticated User](#get-auth
   "saved_places": [],
   "saved_areas": [],
   "geofence": [],
-  "npub": null
+  "npub": null,
+  "osm_id": null,
+  "osm_username": null
 }
 ```
 
@@ -510,6 +529,8 @@ Returns the authenticated user (same shape as [Get Authenticated User](#get-auth
 | saved_areas | Array | Always empty on this endpoint |
 | geofence | Array of Numbers | Area IDs the user is restricted to when acting as an event manager. Empty means unrestricted. |
 | npub  | String \| null | Bech32 npub of the linked Nostr identity, or `null` if none is linked |
+| osm_id | Number \| null | Numeric OpenStreetMap user id linked to the account, or `null` |
+| osm_username | String \| null | OpenStreetMap display name cached at link/login time, or `null` |
 
 ### Get Linked Nostr Identity
 
@@ -611,6 +632,128 @@ curl -X DELETE https://api.btcmap.org/v4/users/me/nostr \
 | Field | Type | Description |
 |-------|------|-------------|
 | npub  | null | Always `null` after unlinking |
+
+### Get Linked OpenStreetMap Identity
+
+Returns the OpenStreetMap identity currently linked to the authenticated
+account. Requires a valid Bearer token. Both fields are `null` when no OSM
+account is linked.
+
+#### Example Request
+
+```bash
+curl https://api.btcmap.org/v4/users/me/osm \
+  -H "Authorization: Bearer <your-token>"
+```
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200  | Success - Returns the linked OSM identity (or nulls) |
+| 401  | Unauthorized - Missing or invalid token |
+
+##### Example Response (200 OK)
+
+```json
+{
+  "osm_id": 12345,
+  "osm_username": "Mapper"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| osm_id | Number \| null | Numeric OpenStreetMap user id, or `null` |
+| osm_username | String \| null | OpenStreetMap display name cached at link/login time, or `null` |
+
+### Link OpenStreetMap Identity
+
+Links (or replaces) the OpenStreetMap account on the authenticated BTC Map
+account. Requires a valid Bearer token to identify the BTC Map account and an
+OSM OAuth authorization code in the body to prove control of the OSM account.
+The client obtains the code by sending the user's browser to the URL from
+[Get OpenStreetMap Authorization URL](auth.md#get-openstreetmap-authorization-url)
+and handling the redirect back to its registered redirect URI.
+
+If the OSM account is already linked to a different BTC Map account, returns
+`400` and leaves both accounts unchanged. Re-linking the OSM account already
+owned by this account is idempotent and refreshes the cached display name.
+
+#### Example Request
+
+```bash
+curl -X PUT https://api.btcmap.org/v4/users/me/osm \
+  -H "Authorization: Bearer <your-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "authorization-code", "redirect_uri": "https://app.btcmap.org/osm/callback"}'
+```
+
+#### Request Body
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| code | String | Yes | Authorization code returned by OpenStreetMap |
+| redirect_uri | String | No | Redirect URI used in the authorization request; defaults to the server's configured OSM redirect URI |
+| code_verifier | String | No | PKCE verifier matching the authorization request, when PKCE was used |
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200  | Success - Returns the linked OSM identity |
+| 400  | Bad Request - The OSM account is already linked to another account, invalid/expired code, or missing redirect URI |
+| 401  | Unauthorized - Missing or invalid Bearer token |
+| 500  | Internal Server Error - OSM OAuth is not configured or the upstream OSM request failed |
+
+##### Example Response (200 OK)
+
+```json
+{
+  "osm_id": 12345,
+  "osm_username": "Mapper"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| osm_id | Number | Numeric OpenStreetMap user id now linked to the account |
+| osm_username | String \| null | OpenStreetMap display name cached at link time |
+
+### Unlink OpenStreetMap Identity
+
+Clears the OpenStreetMap account linked to the authenticated account. Requires
+only a valid Bearer token. Idempotent: succeeds with `null` fields even if
+nothing was linked.
+
+#### Example Request
+
+```bash
+curl -X DELETE https://api.btcmap.org/v4/users/me/osm \
+  -H "Authorization: Bearer <your-token>"
+```
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200  | Success - Link cleared (or already absent) |
+| 401  | Unauthorized - Missing or invalid token |
+| 500  | Internal Server Error - Database error |
+
+##### Example Response (200 OK)
+
+```json
+{
+  "osm_id": null,
+  "osm_username": null
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| osm_id | null | Always `null` after unlinking |
+| osm_username | null | Always `null` after unlinking |
 
 ### List My Place Images
 

@@ -5,6 +5,9 @@ use crate::rest::auth::Auth;
 use crate::rest::error::RestApiError;
 use crate::rest::nostr_auth::NostrProof;
 use crate::rest::v4::nostr::GENERATED_NAME_ATTEMPTS;
+use crate::rest::v4::osm_auth::{
+    config_from_request, exchange_identity, AuthOsmArgs, OsmIdentityResponse,
+};
 use crate::rest::v4::top_editors::validate_limit;
 use crate::rest::v4::Nullable;
 use crate::service;
@@ -62,6 +65,11 @@ pub struct MeResponse {
     /// Bech32 npub (`npub1...`) of the Nostr identity linked to this user,
     /// or `null` when no pubkey is linked.
     pub npub: Option<String>,
+    /// Numeric OpenStreetMap user id linked to this account, or `null`.
+    #[ts(type = "number | null")]
+    pub osm_id: Option<i64>,
+    /// OpenStreetMap display name cached at link/login time.
+    pub osm_username: Option<String>,
 }
 
 impl From<&User> for MeResponse {
@@ -75,6 +83,8 @@ impl From<&User> for MeResponse {
             saved_areas: vec![],
             geofence: user.geofence.clone(),
             npub: user.npub.clone(),
+            osm_id: user.osm_id,
+            osm_username: user.osm_username.clone(),
         }
     }
 }
@@ -109,6 +119,8 @@ pub async fn me(auth: Auth, pool: Data<MainPool>) -> Result<Json<MeResponse>, Re
         saved_areas,
         geofence: user.geofence,
         npub: user.npub,
+        osm_id: user.osm_id,
+        osm_username: user.osm_username,
     }))
 }
 
@@ -202,6 +214,12 @@ pub struct UserSearchResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub npub: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub osm_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub osm_username: Option<String>,
 }
 
 impl From<User> for UserSearchResult {
@@ -214,6 +232,8 @@ impl From<User> for UserSearchResult {
             created_at: user.created_at,
             geofence: user.geofence,
             npub: user.npub,
+            osm_id: user.osm_id,
+            osm_username: user.osm_username,
         }
     }
 }
@@ -686,6 +706,78 @@ pub async fn delete_nostr(
     Ok(Json(NostrIdentityResponse { npub: None }))
 }
 
+/// `GET /v4/users/me/osm`
+///
+/// Returns the OpenStreetMap identity currently linked to the authenticated
+/// account (both fields `null` when none is linked).
+#[get("/me/osm")]
+pub async fn get_osm(auth: Auth) -> Result<Json<OsmIdentityResponse>, RestApiError> {
+    let user = auth.user.ok_or_else(RestApiError::unauthorized)?;
+    Ok(Json(OsmIdentityResponse::from_user(&user)))
+}
+
+/// `PUT /v4/users/me/osm`
+///
+/// Links (or replaces) the OpenStreetMap account on the authenticated BTC Map
+/// account. Requires a Bearer token to identify the account and an OSM OAuth
+/// authorization code in the body (obtained through
+/// `GET /v4/auth/osm/authorize`) to prove control of the OSM account. Returns
+/// 400 if the OSM account is already linked to a different BTC Map account.
+#[put("/me/osm")]
+pub async fn put_osm(
+    req: actix_web::HttpRequest,
+    auth: Auth,
+    args: Json<AuthOsmArgs>,
+    pool: Data<MainPool>,
+) -> Result<Json<OsmIdentityResponse>, RestApiError> {
+    let user = auth.user.ok_or_else(RestApiError::unauthorized)?;
+    let config = config_from_request(&req)?;
+    let identity = exchange_identity(&config, &args).await?;
+
+    if let Some(existing) = db::main::user::queries::select_by_osm_id(identity.id, &pool)
+        .await
+        .map_err(|_| RestApiError::database())?
+    {
+        if existing.id != user.id {
+            return Err(osm_conflict());
+        }
+    }
+
+    let updated = db::main::user::queries::set_osm(
+        user.id,
+        Some(identity.id),
+        identity.username.clone(),
+        &pool,
+    )
+    .await
+    .map_err(|e| conflict_or_database(&e, "user.osm_id", osm_conflict))?;
+
+    Ok(Json(OsmIdentityResponse::from_user(&updated)))
+}
+
+/// 400 returned when the proven OSM account is already linked to a different
+/// BTC Map account.
+fn osm_conflict() -> RestApiError {
+    RestApiError::invalid_input("OpenStreetMap account already linked to another account")
+}
+
+/// `DELETE /v4/users/me/osm`
+///
+/// Clears the OpenStreetMap account linked to the authenticated account.
+/// Requires only account auth (Bearer). Idempotent: succeeds with `null`
+/// fields even if nothing was linked.
+#[delete("/me/osm")]
+pub async fn delete_osm(
+    auth: Auth,
+    pool: Data<MainPool>,
+) -> Result<Json<OsmIdentityResponse>, RestApiError> {
+    let user = auth.user.ok_or_else(RestApiError::unauthorized)?;
+    let updated = db::main::user::queries::set_osm(user.id, None, None, &pool)
+        .await
+        .map_err(|_| RestApiError::database())?;
+    Ok(Json(OsmIdentityResponse::from_user(&updated)))
+}
+
 /// `POST /v4/users/{username}/tokens`
 ///
 /// The password travels in the JSON body (`password`), so any UTF-8 password
@@ -770,6 +862,8 @@ pub async fn create_token(
             saved_areas,
             geofence: user.geofence,
             npub: user.npub,
+            osm_id: user.osm_id,
+            osm_username: user.osm_username,
         },
     }))
 }
@@ -1207,6 +1301,366 @@ mod test {
             .to_request();
         let res = test::call_service(&app, req).await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        Ok(())
+    }
+
+    fn osm_app(
+        pool: crate::db::main::MainPool,
+        config: crate::service::osm_oauth::OsmOAuthConfig,
+    ) -> App<
+        impl actix_web::dev::ServiceFactory<
+            actix_web::dev::ServiceRequest,
+            Config = (),
+            Response = actix_web::dev::ServiceResponse<actix_web::body::BoxBody>,
+            Error = actix_web::Error,
+            InitError = (),
+        >,
+    > {
+        App::new()
+            .app_data(Data::new(pool))
+            .app_data(Data::new(config))
+            .service(
+                scope("/users")
+                    .service(get_osm)
+                    .service(put_osm)
+                    .service(delete_osm),
+            )
+    }
+
+    #[test]
+    async fn get_osm_unauthenticated_returns_401() -> Result<()> {
+        let (base, _server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(1, "mapper", 0).await;
+        let app = test::init_service(osm_app(
+            pool(),
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+        let req = TestRequest::get().uri("/users/me/osm").to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_osm_returns_null_when_unlinked() -> Result<()> {
+        let pool = pool();
+        user_with_token("plain_user", None, &pool).await?;
+        let (base, _server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(1, "mapper", 0).await;
+        let app = test::init_service(osm_app(
+            pool,
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+
+        let req = TestRequest::get()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/osm")
+            .to_request();
+        let res: OsmIdentityResponse = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.osm_id, None);
+        assert_eq!(res.osm_username, None);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_osm_returns_linked_identity() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert_with_osm(
+            "mapper_user",
+            "",
+            123,
+            Some("Mapper".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+        let (base, _server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(1, "mapper", 0).await;
+        let app = test::init_service(osm_app(
+            pool,
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+
+        let req = TestRequest::get()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/osm")
+            .to_request();
+        let res: OsmIdentityResponse = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.osm_id, Some(123));
+        assert_eq!(res.osm_username.as_deref(), Some("Mapper"));
+        Ok(())
+    }
+
+    #[test]
+    async fn put_osm_links_identity() -> Result<()> {
+        let pool = pool();
+        let user = user_with_token("plain_user", None, &pool).await?;
+        let (base, server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(777, "mapper", 1).await;
+        let app = test::init_service(osm_app(
+            pool.clone(),
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+
+        let req = TestRequest::put()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/osm")
+            .set_json(json!({ "code": "code-1" }))
+            .to_request();
+        let res: OsmIdentityResponse = test::call_and_read_body_json(&app, req).await;
+        server.await.unwrap();
+
+        assert_eq!(res.osm_id, Some(777));
+        assert_eq!(res.osm_username.as_deref(), Some("mapper"));
+        let reloaded = db::main::user::queries::select_by_id(user.id, &pool).await?;
+        assert_eq!(reloaded.osm_id, Some(777));
+        assert_eq!(reloaded.osm_username.as_deref(), Some("mapper"));
+        Ok(())
+    }
+
+    #[test]
+    async fn put_osm_replaces_existing_link() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert_with_osm(
+            "mapper_user",
+            "",
+            111,
+            Some("Old".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+        let (base, server) = crate::rest::v4::osm_auth::test::mock_osm_server(222, "New", 1).await;
+        let app = test::init_service(osm_app(
+            pool.clone(),
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+
+        let req = TestRequest::put()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/osm")
+            .set_json(json!({ "code": "code-1" }))
+            .to_request();
+        let res: OsmIdentityResponse = test::call_and_read_body_json(&app, req).await;
+        server.await.unwrap();
+
+        assert_eq!(res.osm_id, Some(222));
+        let reloaded = db::main::user::queries::select_by_id(user.id, &pool).await?;
+        assert_eq!(reloaded.osm_id, Some(222));
+        Ok(())
+    }
+
+    #[test]
+    async fn put_osm_idempotent_when_same_account() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert_with_osm(
+            "mapper_user",
+            "",
+            333,
+            Some("Old".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+        let (base, server) = crate::rest::v4::osm_auth::test::mock_osm_server(333, "New", 1).await;
+        let app = test::init_service(osm_app(
+            pool.clone(),
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+
+        let req = TestRequest::put()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/osm")
+            .set_json(json!({ "code": "code-1" }))
+            .to_request();
+        let res: OsmIdentityResponse = test::call_and_read_body_json(&app, req).await;
+        server.await.unwrap();
+
+        assert_eq!(res.osm_id, Some(333));
+        assert_eq!(res.osm_username.as_deref(), Some("New"));
+        let reloaded = db::main::user::queries::select_by_id(user.id, &pool).await?;
+        assert_eq!(reloaded.osm_username.as_deref(), Some("New"));
+        Ok(())
+    }
+
+    #[test]
+    async fn put_osm_conflict_returns_400() -> Result<()> {
+        let pool = pool();
+        let owner = db::main::user::queries::insert_with_osm(
+            "owner",
+            "",
+            444,
+            Some("Owner".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        let claimer = user_with_token("claimer", None, &pool).await?;
+        let (base, server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(444, "Owner", 1).await;
+        let app = test::init_service(osm_app(
+            pool.clone(),
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+
+        let req = TestRequest::put()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me/osm")
+            .set_json(json!({ "code": "code-1" }))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        server.await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        let claimer_after = db::main::user::queries::select_by_id(claimer.id, &pool).await?;
+        assert_eq!(claimer_after.osm_id, None);
+        let owner_after = db::main::user::queries::select_by_id(owner.id, &pool).await?;
+        assert_eq!(owner_after.osm_id, Some(444));
+        Ok(())
+    }
+
+    #[test]
+    async fn put_osm_missing_bearer_returns_401() -> Result<()> {
+        let pool = pool();
+        let (base, _server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(1, "mapper", 0).await;
+        let app = test::init_service(osm_app(
+            pool,
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+        let req = TestRequest::put()
+            .uri("/users/me/osm")
+            .set_json(json!({ "code": "code-1" }))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        Ok(())
+    }
+
+    #[test]
+    async fn delete_osm_clears_link_and_is_idempotent() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert_with_osm(
+            "mapper_user",
+            "",
+            555,
+            Some("Mapper".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+        let (base, _server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(1, "mapper", 0).await;
+        let app = test::init_service(osm_app(
+            pool.clone(),
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+
+        for _ in 0..2 {
+            let req = TestRequest::delete()
+                .insert_header((header::AUTHORIZATION, "Bearer secret"))
+                .uri("/users/me/osm")
+                .to_request();
+            let res: OsmIdentityResponse = test::call_and_read_body_json(&app, req).await;
+            assert_eq!(res.osm_id, None);
+            assert_eq!(res.osm_username, None);
+        }
+
+        let reloaded = db::main::user::queries::select_by_id(user.id, &pool).await?;
+        assert_eq!(reloaded.osm_id, None);
+        assert_eq!(reloaded.osm_username, None);
+        Ok(())
+    }
+
+    #[test]
+    async fn delete_osm_unauthenticated_returns_401() -> Result<()> {
+        let (base, _server) =
+            crate::rest::v4::osm_auth::test::mock_osm_server(1, "mapper", 0).await;
+        let app = test::init_service(osm_app(
+            pool(),
+            crate::rest::v4::osm_auth::test::mock_config(&base),
+        ))
+        .await;
+        let req = TestRequest::delete().uri("/users/me/osm").to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        Ok(())
+    }
+
+    #[test]
+    async fn me_returns_linked_osm_identity() -> Result<()> {
+        let pool = pool();
+        let user = db::main::user::queries::insert_with_osm(
+            "mapper_user",
+            "",
+            999,
+            Some("Mapper".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        db::main::access_token::queries::insert(
+            user.id,
+            "".into(),
+            "secret".into(),
+            vec![Role::User],
+            &pool,
+        )
+        .await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(me)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .insert_header((header::AUTHORIZATION, "Bearer secret"))
+            .uri("/users/me")
+            .to_request();
+        let res: MeResponse = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(res.osm_id, Some(999));
+        assert_eq!(res.osm_username.as_deref(), Some("Mapper"));
         Ok(())
     }
 

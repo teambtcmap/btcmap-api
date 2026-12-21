@@ -77,6 +77,36 @@ pub fn insert_with_npub(
     Ok(user)
 }
 
+pub fn insert_with_osm(
+    name: &str,
+    password: &str,
+    osm_id: i64,
+    osm_username: Option<&str>,
+    roles: &[Role],
+    conn: &Connection,
+) -> Result<User> {
+    let roles_json: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
+    let roles_json = serde_json::to_string(&roles_json)?;
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if is_name_taken(name, None, &tx)? {
+        return Err(Error::NameTaken);
+    }
+    let user = tx.query_row(
+        &format!(
+            r#"
+                INSERT INTO {TABLE} ({Name}, {Password}, {OsmId}, {OsmUsername}, {Roles})
+                VALUES (?1, ?2, ?3, ?4, json(?5))
+                RETURNING {projection}
+            "#,
+            projection = User::projection(),
+        ),
+        params![name, password, osm_id, osm_username, roles_json],
+        User::mapper(),
+    )?;
+    tx.commit()?;
+    Ok(user)
+}
+
 #[allow(dead_code)]
 pub fn select_all(conn: &Connection) -> Result<Vec<User>> {
     conn.prepare(&format!(
@@ -181,6 +211,23 @@ pub fn select_by_npub(npub: &str, conn: &Connection) -> Result<Option<User>> {
             projection = User::projection(),
         ),
         params![npub],
+        User::mapper(),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+pub fn select_by_osm_id(osm_id: i64, conn: &Connection) -> Result<Option<User>> {
+    conn.query_row(
+        &format!(
+            r#"
+                SELECT {projection}
+                FROM {TABLE}
+                WHERE {OsmId} = ?1
+            "#,
+            projection = User::projection(),
+        ),
+        params![osm_id],
         User::mapper(),
     )
     .optional()
@@ -317,6 +364,28 @@ pub fn set_npub(id: i64, npub: Option<String>, conn: &Connection) -> Result<User
             projection = User::projection(),
         ),
         params![npub, id],
+        User::mapper(),
+    )
+    .map_err(Into::into)
+}
+
+pub fn set_osm(
+    id: i64,
+    osm_id: Option<i64>,
+    osm_username: Option<String>,
+    conn: &Connection,
+) -> Result<User> {
+    conn.query_row(
+        &format!(
+            r#"
+                UPDATE {TABLE}
+                SET {OsmId} = ?1, {OsmUsername} = ?2
+                WHERE {Id} = ?3
+                RETURNING {projection}
+            "#,
+            projection = User::projection(),
+        ),
+        params![osm_id, osm_username, id],
         User::mapper(),
     )
     .map_err(Into::into)
@@ -701,6 +770,46 @@ mod test {
         super::set_npub(admin_id.id, Some("npub1test123".to_string()), &conn)?;
         super::set_npub(admin_id.id, None, &conn)?;
         assert_eq!(None, super::select_by_id(admin_id.id, &conn)?.npub);
+        Ok(())
+    }
+
+    #[test]
+    fn insert_with_osm_and_select_by_osm_id() -> Result<()> {
+        let conn = conn();
+        let user =
+            super::insert_with_osm("mapper", "pwd", 123, Some("Mapper"), &[Role::User], &conn)?;
+        assert_eq!(user.osm_id, Some(123));
+        assert_eq!(user.osm_username.as_deref(), Some("Mapper"));
+        assert_eq!(
+            super::select_by_osm_id(123, &conn)?.map(|u| u.id),
+            Some(user.id)
+        );
+        assert!(super::select_by_osm_id(456, &conn)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn set_osm_sets_and_clears_link() -> Result<()> {
+        let conn = conn();
+        let user = super::insert("mapper", "pwd", &conn)?;
+        let updated = super::set_osm(user.id, Some(42), Some("Mapper".into()), &conn)?;
+        assert_eq!(updated.osm_id, Some(42));
+        assert_eq!(updated.osm_username.as_deref(), Some("Mapper"));
+        let cleared = super::set_osm(user.id, None, None, &conn)?;
+        assert_eq!(cleared.osm_id, None);
+        assert_eq!(cleared.osm_username, None);
+        Ok(())
+    }
+
+    #[test]
+    fn osm_id_is_unique_across_users() -> Result<()> {
+        let conn = conn();
+        super::insert_with_osm("first", "pwd", 1, None, &[Role::User], &conn)?;
+        let result = super::insert_with_osm("second", "pwd", 1, None, &[Role::User], &conn);
+        match result {
+            Err(e) => assert!(e.is_unique_violation_on("user.osm_id")),
+            Ok(_) => panic!("expected duplicate osm_id to be rejected"),
+        }
         Ok(())
     }
 

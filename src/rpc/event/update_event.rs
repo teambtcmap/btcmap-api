@@ -166,6 +166,8 @@ mod test {
             saved_places: vec![],
             saved_areas: vec![],
             npub: None,
+            osm_id: None,
+            osm_username: None,
             geofence,
             created_at: String::new(),
             updated_at: String::new(),

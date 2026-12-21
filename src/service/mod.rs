@@ -19,6 +19,7 @@ pub mod nip98;
 pub mod nostr;
 pub mod og;
 pub mod osm;
+pub mod osm_oauth;
 pub mod osm_replication;
 pub mod overpass;
 pub mod search;

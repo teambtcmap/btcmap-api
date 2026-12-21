@@ -8,6 +8,38 @@ use uuid::Uuid;
 pub const MIN_PASSWORD_LENGTH: usize = 12;
 pub const MAX_PASSWORD_LENGTH: usize = 64;
 
+/// How many generated names a sign-up tries before giving up.
+pub const GENERATED_NAME_ATTEMPTS: u8 = 5;
+
+/// How many attempts a preferred (profile) name yields: itself, then with
+/// 2, 3, … appended up to this number.
+const PREFERRED_NAME_ATTEMPTS: u8 = 5;
+
+/// The usernames to try for a new account, in order: the normalized
+/// preferred name, then it with 2, 3, … appended (shortening the base so it
+/// stays within `max_chars`), then generated names. Every candidate uses only
+/// lowercase ASCII letters, digits and `_`.
+pub fn new_username_candidates(
+    preferred_name: Option<&str>,
+    max_chars: usize,
+) -> impl Iterator<Item = String> + '_ {
+    let from_preferred = preferred_name.into_iter().flat_map(move |base| {
+        (1..=PREFERRED_NAME_ATTEMPTS).map(move |n| match n {
+            1 => base.to_string(),
+            n => {
+                let suffix = n.to_string();
+                let base: String = base
+                    .chars()
+                    .take(max_chars.saturating_sub(suffix.len()))
+                    .collect();
+                format!("{base}{suffix}")
+            }
+        })
+    });
+    let generated = random_usernames().take(GENERATED_NAME_ATTEMPTS.into());
+    from_preferred.chain(generated)
+}
+
 /// Random usernames from the `names` crate, with underscores as separators
 /// (e.g. `wandering_otter_0042`). Only lowercase ASCII letters, digits and `_`
 /// are used.

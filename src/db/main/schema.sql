@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS "user"(
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
     deleted_at TEXT
-, saved_places TEXT NOT NULL DEFAULT '', saved_areas TEXT NOT NULL DEFAULT '', npub TEXT, geofence TEXT NOT NULL DEFAULT '', display_name TEXT) STRICT;
+, saved_places TEXT NOT NULL DEFAULT '', saved_areas TEXT NOT NULL DEFAULT '', npub TEXT, geofence TEXT NOT NULL DEFAULT '', display_name TEXT, osm_id INTEGER, osm_username TEXT) STRICT;
 CREATE TABLE access_token(
     id INTEGER PRIMARY KEY NOT NULL,
     user_id INTEGER NOT NULL REFERENCES "user"(id),
@@ -332,7 +332,7 @@ CREATE TRIGGER osm_user_updated_at UPDATE OF osm_data, tags, created_at, deleted
 BEGIN
     UPDATE osm_user SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
-CREATE TRIGGER user_updated_at UPDATE OF name, display_name, password, roles, saved_places, saved_areas, npub, geofence, created_at, deleted_at ON user
+CREATE TRIGGER user_updated_at UPDATE OF name, display_name, password, roles, saved_places, saved_areas, npub, osm_id, osm_username, geofence, created_at, deleted_at ON user
 BEGIN
     UPDATE user SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
@@ -364,6 +364,7 @@ CREATE INDEX element_issue_deleted_at ON element_issue(deleted_at);
 CREATE INDEX admin_name ON "user"(name);
 CREATE INDEX admin_updated_at ON "user"(updated_at);
 CREATE UNIQUE INDEX user_name_nocase ON "user"(name COLLATE NOCASE);
+CREATE UNIQUE INDEX user_osm_id ON "user"(osm_id) WHERE osm_id IS NOT NULL;
 CREATE INDEX access_token_secret ON access_token(secret);
 CREATE UNIQUE INDEX area_element_area_id_element_id ON area_element(area_id, element_id);
 CREATE INDEX element_event_updated_at ON element_event(updated_at);

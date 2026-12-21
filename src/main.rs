@@ -95,6 +95,7 @@ async fn main() -> Result<()> {
             .app_data(Data::new(rest::nostr_auth::ApiBaseUrl(
                 api_base_url.clone(),
             )))
+            .app_data(Data::new(service::osm_oauth::OsmOAuthConfig::from_env()))
             .service(og::element::get_element)
             .service(
                 scope("rpc")
@@ -276,6 +277,8 @@ async fn main() -> Result<()> {
                     .service(
                         scope("auth")
                             .service(rest::v4::nostr::auth_nostr)
+                            .service(rest::v4::osm_auth::get_authorize)
+                            .service(rest::v4::osm_auth::auth_osm)
                             .service(rest::v4::auth::signout),
                     )
                     .service(
@@ -303,6 +306,9 @@ async fn main() -> Result<()> {
                             .service(rest::v4::users::get_nostr)
                             .service(rest::v4::users::put_nostr)
                             .service(rest::v4::users::delete_nostr)
+                            .service(rest::v4::users::get_osm)
+                            .service(rest::v4::users::put_osm)
+                            .service(rest::v4::users::delete_osm)
                             .service(rest::v4::place_images::get_me)
                             .service(rest::v4::events::get_me)
                             .service(rest::v4::notes::get_me)

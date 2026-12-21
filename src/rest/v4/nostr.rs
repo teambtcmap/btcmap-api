@@ -107,33 +107,14 @@ pub async fn auth_nostr(
     }))
 }
 
-/// How many generated names a sign-up tries before giving up.
-pub(crate) const GENERATED_NAME_ATTEMPTS: u8 = 5;
-
-/// How many names a profile name yields: itself, then with 2, 3, …
-/// appended up to this number.
-const PROFILE_NAME_ATTEMPTS: u8 = 5;
+pub(crate) use crate::service::auth::GENERATED_NAME_ATTEMPTS;
 
 /// The usernames to try, in order: the normalized profile name, then it with
 /// 2, 3, … appended (shortening the name so it stays within
 /// [`PROFILE_NAME_MAX_CHARS`]), then generated names. Every candidate uses
 /// only lowercase ASCII letters, digits and `_`.
 fn name_candidates(profile_name: Option<&str>) -> impl Iterator<Item = String> + '_ {
-    let from_profile = profile_name.into_iter().flat_map(|base| {
-        (1..=PROFILE_NAME_ATTEMPTS).map(move |n| match n {
-            1 => base.to_string(),
-            n => {
-                let suffix = n.to_string();
-                let base: String = base
-                    .chars()
-                    .take(PROFILE_NAME_MAX_CHARS - suffix.len())
-                    .collect();
-                format!("{base}{suffix}")
-            }
-        })
-    });
-    let generated = service::auth::random_usernames().take(GENERATED_NAME_ATTEMPTS.into());
-    from_profile.chain(generated)
+    service::auth::new_username_candidates(profile_name, PROFILE_NAME_MAX_CHARS)
 }
 
 /// Sign up an unknown npub: a BTC Map account with a username and a random

@@ -44,6 +44,32 @@ pub async fn insert_with_npub(
         .await?
 }
 
+pub async fn insert_with_osm(
+    name: impl Into<String>,
+    password: impl Into<String>,
+    osm_id: i64,
+    osm_username: Option<String>,
+    roles: &[Role],
+    pool: &Pool,
+) -> Result<User> {
+    let name = name.into();
+    let password = password.into();
+    let roles = roles.to_vec();
+    pool.get()
+        .await?
+        .interact(move |conn| {
+            blocking_queries::insert_with_osm(
+                &name,
+                &password,
+                osm_id,
+                osm_username.as_deref(),
+                &roles,
+                conn,
+            )
+        })
+        .await?
+}
+
 pub async fn select_by_id(id: i64, pool: &Pool) -> Result<User> {
     pool.get()
         .await?
@@ -84,6 +110,13 @@ pub async fn select_by_npub(npub: impl Into<String>, pool: &Pool) -> Result<Opti
     pool.get()
         .await?
         .interact(move |conn| blocking_queries::select_by_npub(&npub, conn))
+        .await?
+}
+
+pub async fn select_by_osm_id(osm_id: i64, pool: &Pool) -> Result<Option<User>> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_by_osm_id(osm_id, conn))
         .await?
 }
 
@@ -140,6 +173,18 @@ pub async fn set_npub(id: i64, npub: Option<String>, pool: &Pool) -> Result<User
     pool.get()
         .await?
         .interact(move |conn| blocking_queries::set_npub(id, npub, conn))
+        .await?
+}
+
+pub async fn set_osm(
+    id: i64,
+    osm_id: Option<i64>,
+    osm_username: Option<String>,
+    pool: &Pool,
+) -> Result<User> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::set_osm(id, osm_id, osm_username, conn))
         .await?
 }
 

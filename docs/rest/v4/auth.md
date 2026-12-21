@@ -2,10 +2,11 @@
 
 This document describes the authentication endpoints in REST API v4.
 
-BTC Map issues opaque Bearer tokens. A token can be obtained in two ways:
+BTC Map issues opaque Bearer tokens. A token can be obtained in three ways:
 
 - **Username + password** — see [Create Token](users.md#create-token).
 - **Nostr (NIP-98)** — sign in with a Nostr keypair, described below.
+- **OpenStreetMap (OAuth 2.0 / OpenID Connect)** — sign in with an OSM account, described below.
 
 Both paths mint the same kind of opaque Bearer token, sent as
 `Authorization: Bearer <token>` on subsequent requests.
@@ -21,6 +22,8 @@ Both paths mint the same kind of opaque Bearer token, sent as
 ## Available Endpoints
 
 - [Sign In with Nostr](#sign-in-with-nostr)
+- [Get OpenStreetMap Authorization URL](#get-openstreetmap-authorization-url)
+- [Sign In with OpenStreetMap](#sign-in-with-openstreetmap)
 - [Sign Out](#sign-out)
 
 ## Server Configuration (NIP-98)
@@ -118,8 +121,120 @@ curl -X POST https://api.btcmap.org/v4/auth/nostr \
 | username | String | Username of the signed-in (or newly created) account |
 | npub  | String | Bech32 npub of the Nostr identity that signed in |
 
-### Sign Out
+## OpenStreetMap Authentication
 
+### Server Configuration (OpenStreetMap)
+
+OpenStreetMap OAuth credentials belong to the BTC Map application registered at
+<https://www.openstreetmap.org/oauth2/applications>. The application must allow
+the `openid` scope, and its registered redirect URI(s) must match what clients
+send to OSM.
+
+Configure these environment variables:
+
+```
+BTCMAP_OSM_CLIENT_ID=<client id>
+BTCMAP_OSM_CLIENT_SECRET=<client secret>
+BTCMAP_OSM_REDIRECT_URI=https://app.btcmap.org/osm/callback
+```
+
+The legacy aliases `OSM_CLIENT_ID`, `OSM_CLIENT_SECRET` and
+`OSM_REDIRECT_URI` are also accepted. For testing against the OSM development
+server, the endpoints can be overridden with `BTCMAP_OSM_AUTHORIZE_URL`,
+`BTCMAP_OSM_TOKEN_URL` and `BTCMAP_OSM_USERINFO_URL`. If client id/secret are
+missing, the OSM endpoints return `500` with code `internal`.
+
+### Get OpenStreetMap Authorization URL
+
+Returns the URL to send the user's browser to in order to authorize the
+application with OpenStreetMap. The URL requests the `openid` scope and
+includes the configured client id and redirect URI. Clients should generate a
+random `state` value, include it here, and verify it when OSM redirects back to
+the redirect URI (before posting the `code` to the sign-in or link endpoint).
+
+#### Example Request
+
+```bash
+curl 'https://api.btcmap.org/v4/auth/osm/authorize?state=random-state'
+```
+
+#### Query Parameters
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| state | String | No | Opaque value echoed back by OpenStreetMap and returned in the URL; the client should verify it on callback |
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200 | Success - Returns the authorization URL |
+| 500 | Internal Server Error - OSM OAuth is not configured |
+
+##### Example Response (200 OK)
+
+```json
+{
+  "url": "https://www.openstreetmap.org/oauth2/authorize?response_type=code&client_id=...&redirect_uri=...&scope=openid&state=random-state"
+}
+```
+
+### Sign In with OpenStreetMap
+
+Exchanges an OpenStreetMap OAuth authorization code for a BTC Map Bearer token.
+There are only BTC Map accounts; OSM is a link on one. If no BTC Map account is
+linked to the OSM user id yet, the user is **signed up**: an account is created
+with the `user` role, a username derived from the OSM display name (numbers
+appended while taken, random name fallback), and a random password stored
+hashed and never returned, then the OSM account is linked.
+
+After OSM redirects back to the client with `?code=...`, the client posts that
+code here. If the client used PKCE, it must also send the matching
+`code_verifier`.
+
+#### Example Request
+
+```bash
+curl -X POST https://api.btcmap.org/v4/auth/osm \
+  -H "Content-Type: application/json" \
+  -d '{"code": "authorization-code", "redirect_uri": "https://app.btcmap.org/osm/callback"}'
+```
+
+#### Request Body
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| code | String | Yes | Authorization code returned by OpenStreetMap |
+| redirect_uri | String | No | Redirect URI used in the authorization request; defaults to the server's configured OSM redirect URI |
+| code_verifier | String | No | PKCE verifier matching the authorization request, when PKCE was used |
+
+#### Response
+
+| Code | Description |
+|------|-------------|
+| 200 | Success - Returns a Bearer token and the linked OSM identity |
+| 400 | Bad Request - Invalid/expired code, or missing `redirect_uri` when the server has no default |
+| 500 | Internal Server Error - OSM OAuth is not configured or the upstream OSM request failed |
+
+##### Example Response (200 OK)
+
+```json
+{
+  "token": "df6cfea3-6169-40ed-945f-f8e5690a1ce7",
+  "username": "mapper",
+  "osm_id": 12345,
+  "osm_username": "Mapper"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| token | String | Bearer token for subsequent requests |
+| username | String | Username of the signed-in or newly created BTC Map account |
+| osm_id | Number | Numeric OpenStreetMap user id |
+| osm_username | String \| null | OpenStreetMap display name returned at authorization time |
+
+## Sign Out
 Revokes the Bearer token that authenticates the request. Only the presented
 token is revoked — other tokens belonging to the same account stay valid.
 The token can come from either sign-in route (Nostr or password).
