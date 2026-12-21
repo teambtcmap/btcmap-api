@@ -74,13 +74,6 @@ pub async fn select_all(
         .await?
 }
 
-pub async fn select_by_user(id: i64, limit: i64, pool: &Pool) -> Result<Vec<ElementEvent>> {
-    pool.get()
-        .await?
-        .interact(move |conn| blocking_queries::select_by_user(id, limit, conn))
-        .await?
-}
-
 pub async fn select_by_type(
     r#type: String,
     sort_order: Option<String>,

@@ -70,7 +70,6 @@ The following methods require admin authentication but do not have specific allo
 
 | Method | Description |
 |--------|-------------|
-| `get_user_activity` | Gets activity data for a user |
 | `get_invoice` | Retrieves invoice details |
 | `search` | Performs a search query |
 | `set_element_tag` | Sets a tag on an element |

@@ -217,26 +217,6 @@ pub fn select_created_between_for_area(
         .map_err(Into::into)
 }
 
-pub fn select_by_user(id: i64, limit: i64, conn: &Connection) -> Result<Vec<ElementEvent>> {
-    let sql = format!(
-        r#"
-            SELECT {projection}
-            FROM {table}
-            WHERE {user_id} = ?1
-            ORDER BY {created_at} DESC
-            LIMIT ?2
-        "#,
-        projection = ElementEvent::projection(),
-        table = schema::TABLE_NAME,
-        user_id = Columns::UserId.as_ref(),
-        created_at = Columns::CreatedAt.as_ref(),
-    );
-    conn.prepare(&sql)?
-        .query_map(params![id, limit], ElementEvent::mapper())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(Into::into)
-}
-
 pub fn select_by_id(id: i64, conn: &Connection) -> Result<ElementEvent> {
     let sql = format!(
         r#"

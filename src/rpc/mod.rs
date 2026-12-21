@@ -14,7 +14,6 @@ pub mod get_element_issues;
 pub mod get_most_active_users;
 pub mod get_trending_communities;
 pub mod get_trending_countries;
-pub mod get_user_activity;
 pub mod handler;
 pub mod import;
 pub mod invoice;

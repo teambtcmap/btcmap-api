@@ -76,7 +76,6 @@ pub enum RpcMethod {
     GenerateAreaBboxes,
     GenerateAreaIcons,
     // user
-    GetUserActivity,
     SetUserTag,
     SetUserGeofence,
     RemoveUserTag,
@@ -163,8 +162,6 @@ impl Role {
         RpcMethod::SetUserGeofence,
         // Admins can request universal search
         RpcMethod::Search,
-        // Admins can query user activity (TODO ask Rockedf if he still needs it)
-        RpcMethod::GetUserActivity,
         // Admins can create events
         RpcMethod::CreateEvent,
         // Admins can list all events
@@ -601,10 +598,6 @@ pub async fn handle(
         RpcMethod::GetAreaDashboard => RpcResponse::from(
             req.id.clone(),
             super::area::get_area_dashboard::run(params(req.params)?, &main_pool).await?,
-        ),
-        RpcMethod::GetUserActivity => RpcResponse::from(
-            req.id.clone(),
-            super::get_user_activity::run(params(req.params)?, &main_pool).await?,
         ),
         RpcMethod::SetUserTag => RpcResponse::from(
             req.id.clone(),

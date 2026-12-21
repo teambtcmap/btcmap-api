@@ -4,7 +4,6 @@ This document describes the available RPC methods for interacting with users.
 
 ## Table of Contents
 
-- [get_user_activity](#get_user_activity) - Get activity data for a specific user
 - [set_user_tag](#set_user_tag) - Set a tag for a user
 - [set_user_geofence](#set_user_geofence) - Restrict where an event manager may operate
 - [remove_user_tag](#remove_user_tag) - Remove a tag from a user
@@ -16,44 +15,6 @@ This document describes the available RPC methods for interacting with users.
 
 
 ## Methods
-
-### get_user_activity
-
-Get activity data for a specific user.
-
-**Required Admin Action**: `user_admin`
-
-#### Request
-
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "get_user_activity",
-  "params": {
-    "user_id": 123
-  },
-  "id": 1
-}
-```
-
-#### Response
-
-```json
-{
-  "jsonrpc": "2.0",
-  "result": {
-    "activity": [
-      {
-        "type": "element_comment",
-        "element_id": 456,
-        "comment_id": 789,
-        "timestamp": "2023-01-01T00:00:00Z"
-      }
-    ]
-  },
-  "id": 1
-}
-```
 
 ### set_user_tag
 

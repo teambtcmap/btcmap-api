@@ -234,13 +234,6 @@ pub fn select_most_active_for_area(
         .map_err(Into::into)
 }
 
-pub fn select_by_id_or_name(id_or_name: &str, conn: &Connection) -> Result<OsmUser> {
-    match id_or_name.parse::<i64>() {
-        Ok(id) => select_by_id(id, conn),
-        Err(_) => select_by_name(id_or_name, conn),
-    }
-}
-
 pub fn select_by_id(id: i64, conn: &Connection) -> Result<OsmUser> {
     let sql = format!(
         r#"
