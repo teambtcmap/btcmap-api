@@ -288,7 +288,7 @@ CREATE TRIGGER area_element_updated_at UPDATE OF area_id, element_id, created_at
 BEGIN
     UPDATE area_element SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
-CREATE TRIGGER invoice_updated_at UPDATE OF description, amount_sats, payment_hash, payment_request, status, created_at, deleted_at ON invoice
+CREATE TRIGGER invoice_updated_at UPDATE OF description, amount_sats, payment_hash, payment_request, status, uuid, source, created_at, deleted_at ON invoice
 BEGIN
     UPDATE invoice SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
@@ -316,7 +316,7 @@ CREATE TRIGGER area_updated_at UPDATE OF alias, bbox_west, bbox_south, bbox_east
 BEGIN
     UPDATE area SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
-CREATE TRIGGER place_submission_updated_at UPDATE OF origin, external_id, lat, lon, category, name, extra_fields, ticket_url, revoked, created_at, closed_at, deleted_at ON place_submission
+CREATE TRIGGER place_submission_updated_at UPDATE OF origin, external_id, lat, lon, category, name, extra_fields, ticket_url, revoked, submitted_by, created_at, closed_at, deleted_at ON place_submission
 BEGIN
     UPDATE place_submission SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
@@ -336,7 +336,7 @@ CREATE TRIGGER user_updated_at UPDATE OF name, display_name, password, roles, sa
 BEGIN
     UPDATE user SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
-CREATE TRIGGER event_updated_at UPDATE OF lat, lon, name, website, starts_at, ends_at, area_id, created_at, deleted_at, status, place_osm_id, description, type ON event
+CREATE TRIGGER event_updated_at UPDATE OF lat, lon, name, website, starts_at, ends_at, area_id, created_at, deleted_at, status, place_osm_id, description, type, submitted_by ON event
 BEGIN
     UPDATE event SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;

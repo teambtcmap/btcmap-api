@@ -111,6 +111,7 @@ pub fn update(
     place_osm_id: Option<Option<&str>>,
     description: Option<Option<&str>>,
     r#type: Option<&str>,
+    submitted_by: Option<Option<i64>>,
     conn: &Connection,
 ) -> Result<Event> {
     let mut sets: Vec<String> = Vec::new();
@@ -155,6 +156,10 @@ pub fn update(
     if let Some(v) = &r#type {
         sets.push(format!("{Type} = :type"));
         sql_params.push((":type", v));
+    }
+    if let Some(v) = &submitted_by {
+        sets.push(format!("{SubmittedBy} = :submitted_by"));
+        sql_params.push((":submitted_by", v));
     }
 
     if sets.is_empty() {
@@ -799,6 +804,7 @@ mod test {
             None,
             None,
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.id, event.id);
@@ -837,6 +843,7 @@ mod test {
             None,
             None,
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.id, event.id);
@@ -866,7 +873,7 @@ mod test {
         let original_updated_at = event.updated_at;
         std::thread::sleep(std::time::Duration::from_millis(10));
         let returned = super::update(
-            event.id, None, None, None, None, None, None, None, None, None, None, &conn,
+            event.id, None, None, None, None, None, None, None, None, None, None, None, &conn,
         )?;
         assert_eq!(returned.id, event.id);
         assert_eq!(returned.name, "name");
@@ -905,6 +912,7 @@ mod test {
             None,
             None,
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.area_id, Some(area.id));
@@ -912,6 +920,7 @@ mod test {
         let updated = super::update(
             event.id,
             Some(None),
+            None,
             None,
             None,
             None,
@@ -960,6 +969,7 @@ mod test {
             Some(Some("way/42")),
             None,
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.place_osm_id.as_deref(), Some("way/42"));
@@ -970,7 +980,7 @@ mod test {
 
         // Omitted field leaves the link untouched.
         let updated = super::update(
-            event.id, None, None, None, None, None, None, None, None, None, None, &conn,
+            event.id, None, None, None, None, None, None, None, None, None, None, None, &conn,
         )?;
         assert_eq!(updated.place_osm_id.as_deref(), Some("way/42"));
 
@@ -985,6 +995,7 @@ mod test {
             None,
             None,
             Some(None),
+            None,
             None,
             None,
             &conn,
@@ -1025,6 +1036,7 @@ mod test {
             None,
             Some(Some("new description")),
             None,
+            None,
             &conn,
         )?;
         assert_eq!(updated.description.as_deref(), Some("new description"));
@@ -1045,6 +1057,7 @@ mod test {
             None,
             None,
             Some(None),
+            None,
             None,
             &conn,
         )?;
@@ -1079,6 +1092,7 @@ mod test {
             None,
             None,
             Some("meetup"),
+            None,
             &conn,
         )?;
         assert_eq!("meetup", updated.r#type);
@@ -1089,9 +1103,66 @@ mod test {
 
         // Omitted type leaves the current value untouched.
         let updated = super::update(
-            event.id, None, None, None, None, None, None, None, None, None, None, &conn,
+            event.id, None, None, None, None, None, None, None, None, None, None, None, &conn,
         )?;
         assert_eq!("meetup", updated.r#type);
+        Ok(())
+    }
+
+    #[test]
+    fn update_submitted_by_and_bump_updated_at() -> Result<()> {
+        let conn = conn();
+        let event = super::insert(
+            None,
+            1.23,
+            4.56,
+            "name",
+            "website",
+            OffsetDateTime::now_utc(),
+            None,
+            &conn,
+        )?;
+        let owner = crate::db::main::user::blocking_queries::insert("owner", "pwd", &conn)?;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        let updated = super::update(
+            event.id,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(Some(owner.id)),
+            &conn,
+        )?;
+        assert_eq!(updated.submitted_by, Some(owner.id));
+        assert!(
+            updated.updated_at > event.updated_at,
+            "reassigning the owner must bump updated_at for delta sync"
+        );
+
+        // Explicit null clears attribution.
+        let updated = super::update(
+            event.id,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(None),
+            &conn,
+        )?;
+        assert_eq!(None, updated.submitted_by);
         Ok(())
     }
 
@@ -1138,7 +1209,7 @@ mod test {
     fn update_missing_row() {
         let conn = conn();
         let res = super::update(
-            999, None, None, None, None, None, None, None, None, None, None, &conn,
+            999, None, None, None, None, None, None, None, None, None, None, None, &conn,
         );
         assert!(res.is_err());
     }

@@ -55,7 +55,7 @@ switches to delta sync, described below.
 | `website` | String | Website URL for the event. |
 | `type` | String | Free-form event category, e.g. `meetup`, `conference` or `other`. Defaults to `other` for existing and unspecified events. |
 | `status` | String | Review state: `pending`, `live` or `rejected`. All v4 event endpoints expose it, including batch, by-ID, by-area, search and area `upcoming_events`. New user submissions start as `pending`; privileged submissions are `live` immediately. |
-| `submitted_by` | Object (omitted when unknown) | `{ "id": 123, "name": "satoshi" }` — `id` and `name` of the user who submitted the event. Present for events submitted through `POST /v4/events`; omitted for older events and RPC-created ones. |
+| `submitted_by` | Object (omitted when unknown) | `{ "id": 123, "name": "satoshi" }` — `id` and `name` of the event owner who submitted the event. Present for events submitted through `POST /v4/events`; omitted for older events and RPC-created ones. Roots can reassign or clear it through `PATCH /v4/events/{id}`. |
 | `place_osm_id` | String (omitted when unlinked) | OpenStreetMap place the event takes place at, in `<type>/<id>` form. `node/14385962692` maps to <https://www.openstreetmap.org/node/14385962692>. |
 | `description` | String (omitted when absent) | Free-form description of the event. |
 | `starts_at` | ISO 8601 datetime | Start time of the event. |
@@ -407,10 +407,12 @@ curl --request PATCH https://api.btcmap.org/v4/events/123 \
 Edits an existing event. Only `event_manager`, `admin` and `root` users may call
 it. The event's resulting location — the supplied `lat`/`lon`, or its stored
 point when they are omitted — must be inside the caller's geofence (when set),
-so an edit cannot move an event out of the caller's scope.
+so an edit cannot move an event out of the caller's scope. Only `root` users may
+assign or reassign the event owner via `submitted_by`.
 
 Every field is optional: omitted fields are left unchanged, and `null` clears
-`area_id`, `ends_at`, `place_osm_id` or `description`. `starts_at` cannot be cleared. `status` is not editable
+`area_id`, `ends_at`, `place_osm_id`, `description` or `submitted_by`.
+`starts_at` cannot be cleared. `status` is not editable
 here; use [Change Event Status](#change-event-status). Soft-deleted events cannot
 be edited and read as `404`.
 
@@ -435,15 +437,16 @@ be edited and read as `404`.
 | `place_osm_id` | String or `null` | `node/14385962692` | Links the event to an OpenStreetMap place in `<type>/<id>` form (`node`, `way` or `relation` plus a positive integer id); `null` clears the link. |
 | `description` | String or `null` | `Weekly meetup, all welcome` | Sets the free-form description; `null` clears it. |
 | `type` | String | `meetup` | Sets the free-form event category. Omit to keep the current value; a blank value falls back to `other`. |
+| `submitted_by` | Integer or `null` | `123` | **Root only.** Assigns the event owner to an existing, non-deleted user; `null` clears attribution. Other roles receive `403` if they supply this field. |
 
 #### Responses
 
 | Status | Description |
 |--------|-------------|
 | `200` | Event updated. The body is the full [event object](#response-fields) with the resolved timestamps. |
-| `400` | Invalid coordinates, empty name, an unparseable timestamp, a malformed `place_osm_id`, or an attempt to clear `starts_at`. |
+| `400` | Invalid coordinates, empty name, an unparseable timestamp, a malformed `place_osm_id`, an unknown/deleted `submitted_by` user, or an attempt to clear `starts_at`. |
 | `401` | Missing or invalid bearer token. |
-| `403` | The caller is not an event manager/admin/root, or the event's location is outside their geofence. |
+| `403` | The caller is not an event manager/admin/root, a non-root supplied `submitted_by`, or the event's location is outside their geofence. |
 | `404` | No event with the requested ID, or the event is soft-deleted. |
 
 ### Revoke Event

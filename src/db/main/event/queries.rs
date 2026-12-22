@@ -169,6 +169,7 @@ pub async fn update(
     place_osm_id: Option<Option<String>>,
     description: Option<Option<String>>,
     r#type: Option<String>,
+    submitted_by: Option<Option<i64>>,
     pool: &Pool,
 ) -> Result<Event> {
     pool.get()
@@ -186,6 +187,7 @@ pub async fn update(
                 place_osm_id.as_ref().map(|it| it.as_deref()),
                 description.as_ref().map(|it| it.as_deref()),
                 r#type.as_deref(),
+                submitted_by,
                 conn,
             )
         })

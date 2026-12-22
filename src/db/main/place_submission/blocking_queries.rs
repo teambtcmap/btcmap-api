@@ -507,6 +507,36 @@ mod test {
     }
 
     #[test]
+    fn updating_submitted_by_bumps_updated_at() -> Result<()> {
+        let conn = conn();
+        let args = InsertArgs {
+            origin: "foo".to_string(),
+            external_id: "bar".to_string(),
+            lat: 1.11,
+            lon: 2.22,
+            category: "category".to_string(),
+            name: "name".to_string(),
+            extra_fields: JsonObject::new(),
+            submitted_by: None,
+        };
+        let submission = super::insert(&args, &conn)?;
+        let owner = crate::db::main::user::blocking_queries::insert("owner", "pwd", &conn)?;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        conn.execute(
+            "UPDATE place_submission SET submitted_by = ?1 WHERE id = ?2",
+            rusqlite::params![owner.id, submission.id],
+        )?;
+        let updated = super::select_by_id(submission.id, &conn)?;
+        assert_eq!(Some(owner.id), updated.submitted_by);
+        assert!(
+            updated.updated_at > submission.updated_at,
+            "changing submitted_by must bump updated_at for sync clients"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn select_origin_counts_since_groups_by_origin() -> Result<()> {
         let conn = conn();
 

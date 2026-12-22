@@ -189,6 +189,34 @@ mod test {
     }
 
     #[test]
+    fn updating_uuid_and_source_bumps_updated_at() -> Result<()> {
+        let conn = conn();
+        let invoice = super::insert(
+            "src",
+            "desc",
+            1,
+            "hash",
+            "req",
+            crate::db::main::invoice::schema::InvoiceStatus::Unpaid,
+            &conn,
+        )?;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        conn.execute(
+            "UPDATE invoice SET uuid = ?1, source = ?2 WHERE id = ?3",
+            rusqlite::params!["new-uuid", "lnd", invoice.id],
+        )?;
+        let updated = super::select_by_id(invoice.id, &conn)?;
+        assert_eq!("new-uuid", updated.uuid);
+        assert_eq!("lnd", updated.source);
+        assert!(
+            updated.updated_at > invoice.updated_at,
+            "changing uuid or source must bump updated_at for sync clients"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn set_status() -> Result<()> {
         let conn = conn();
         let invoice = super::insert(

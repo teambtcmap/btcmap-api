@@ -647,7 +647,8 @@ pub async fn put_status(
 
 /// Request body for `PATCH /v4/events/{id}`. Every field is optional: omitted
 /// fields are left unchanged, `null` clears `area_id`, `ends_at`,
-/// `place_osm_id` or `description`, and `starts_at` cannot be cleared.
+/// `place_osm_id`, `description` or `submitted_by`, and `starts_at` cannot be
+/// cleared.
 #[derive(Deserialize, ts_rs::TS)]
 #[ts(export, rename = "PatchEventArgs")]
 pub struct PatchArgs {
@@ -697,6 +698,11 @@ pub struct PatchArgs {
     #[serde(default)]
     #[ts(optional)]
     pub r#type: Option<String>,
+    /// Root-only: user ID to assign as the event owner. `null` clears
+    /// attribution.
+    #[serde(default)]
+    #[ts(optional, type = "number | null")]
+    pub submitted_by: Nullable<i64>,
 }
 
 /// `PATCH /v4/events/{id}`
@@ -705,6 +711,7 @@ pub struct PatchArgs {
 /// The event's resulting location (the supplied `lat`/`lon`, or the stored
 /// point when they are omitted) must lie inside the caller's geofence when one
 /// is set, so an edit cannot move an event out of the caller's scope.
+/// Reassigning or clearing the owner (`submitted_by`) is restricted to roots.
 #[patch("{id}")]
 pub async fn patch(
     id: Path<i64>,
@@ -716,7 +723,11 @@ pub async fn patch(
     if !is_privileged(&auth) {
         return Err(RestApiError::forbidden());
     }
+    let is_root = auth.effective_roles().contains(&Role::Root);
     let args = args.into_inner();
+    if args.submitted_by.0.is_some() && !is_root {
+        return Err(RestApiError::forbidden());
+    }
 
     let id = id.into_inner();
     let existing = db::main::event::queries::select_by_id(id, &pool)
@@ -760,6 +771,22 @@ pub async fn patch(
         }
     }
 
+    if let Some(Some(user_id)) = args.submitted_by.0 {
+        let owner = db::main::user::queries::select_by_id(user_id, &pool)
+            .await
+            .map_err(|e| match e {
+                Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => {
+                    RestApiError::invalid_input("submitted_by user does not exist")
+                }
+                _ => RestApiError::database(),
+            })?;
+        if owner.deleted_at.is_some() {
+            return Err(RestApiError::invalid_input(
+                "submitted_by user does not exist",
+            ));
+        }
+    }
+
     // Standard geofence semantics: the point the event ends up at must be
     // inside the caller's fence, even when only non-spatial fields change.
     let lat = args.lat.unwrap_or(existing.lat);
@@ -789,6 +816,7 @@ pub async fn patch(
         args.place_osm_id.0,
         args.description.0,
         args.r#type.map(|it| normalize_event_type(Some(&it))),
+        args.submitted_by.0,
         &pool,
     )
     .await
@@ -2634,6 +2662,25 @@ mod test {
         Ok(event.id)
     }
 
+    async fn seed_named_user_with_token(
+        name: &str,
+        roles: &[Role],
+        pool: &crate::db::main::MainPool,
+    ) -> Result<(i64, String)> {
+        let user = db::main::user::queries::insert(name, "", pool).await?;
+        db::main::user::queries::set_roles(user.id, roles, pool).await?;
+        let secret = format!("{name}-secret");
+        db::main::access_token::queries::insert(
+            user.id,
+            String::new(),
+            secret.clone(),
+            roles.to_vec(),
+            pool,
+        )
+        .await?;
+        Ok((user.id, secret))
+    }
+
     #[test]
     async fn patch_requires_auth() -> Result<()> {
         let pool = pool();
@@ -2876,6 +2923,190 @@ mod test {
         assert!(res.get("description").is_none());
         let stored = db::main::event::queries::select_by_id(event_id, &pool).await?;
         assert_eq!(None, stored.description);
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_root_assigns_reassigns_and_clears_owner() -> Result<()> {
+        let pool = pool();
+        let (_, root_secret) = seed_named_user_with_token("root", &[Role::Root], &pool).await?;
+        let (old_owner_id, old_secret) =
+            seed_named_user_with_token("old-owner", &[Role::User], &pool).await?;
+        let (new_owner_id, new_secret) =
+            seed_named_user_with_token("new-owner", &[Role::User], &pool).await?;
+        let event = db::main::event::queries::insert_with_status(
+            None,
+            1.0,
+            2.0,
+            "meetup".to_string(),
+            "website".to_string(),
+            datetime!(2999-01-01 0:00 UTC),
+            None,
+            crate::db::main::event::schema::Status::Live,
+            Some(old_owner_id),
+            None,
+            None,
+            "other".to_string(),
+            &pool,
+        )
+        .await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/events").service(super::patch)),
+        )
+        .await;
+
+        // Assign the event to another user.
+        let req = TestRequest::patch()
+            .uri(&format!("/events/{}", event.id))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {root_secret}")))
+            .set_json(serde_json::json!({ "submitted_by": new_owner_id }))
+            .to_request();
+        let res: JsonObject = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(new_owner_id, res["submitted_by"]["id"].as_i64().unwrap());
+        assert_eq!("new-owner", res["submitted_by"]["name"].as_str().unwrap());
+        let stored = db::main::event::queries::select_by_id(event.id, &pool).await?;
+        assert_eq!(Some(new_owner_id), stored.submitted_by);
+
+        // The new owner now sees the event in their submission list, while the
+        // previous owner no longer does.
+        let users_app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/users").service(super::get_me)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri("/users/me/events")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {new_secret}")))
+            .to_request();
+        let res: Vec<JsonObject> = test::call_and_read_body_json(&users_app, req).await;
+        assert_eq!(1, res.len());
+        assert_eq!(event.id, res[0]["id"].as_i64().unwrap());
+        let req = TestRequest::get()
+            .uri("/users/me/events")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {old_secret}")))
+            .to_request();
+        let res: Vec<JsonObject> = test::call_and_read_body_json(&users_app, req).await;
+        assert!(res.is_empty());
+
+        // Reassign it back.
+        let req = TestRequest::patch()
+            .uri(&format!("/events/{}", event.id))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {root_secret}")))
+            .set_json(serde_json::json!({ "submitted_by": old_owner_id }))
+            .to_request();
+        let res: JsonObject = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(old_owner_id, res["submitted_by"]["id"].as_i64().unwrap());
+        let stored = db::main::event::queries::select_by_id(event.id, &pool).await?;
+        assert_eq!(Some(old_owner_id), stored.submitted_by);
+
+        // Explicit null clears attribution.
+        let req = TestRequest::patch()
+            .uri(&format!("/events/{}", event.id))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {root_secret}")))
+            .set_json(serde_json::json!({ "submitted_by": null }))
+            .to_request();
+        let res: JsonObject = test::call_and_read_body_json(&app, req).await;
+        assert!(res.get("submitted_by").is_none());
+        let stored = db::main::event::queries::select_by_id(event.id, &pool).await?;
+        assert_eq!(None, stored.submitted_by);
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_owner_assignment_requires_root() -> Result<()> {
+        let pool = pool();
+        let (target_id, _) =
+            seed_named_user_with_token("target-owner", &[Role::User], &pool).await?;
+        let (old_owner_id, _) =
+            seed_named_user_with_token("old-owner", &[Role::User], &pool).await?;
+        let event = db::main::event::queries::insert_with_status(
+            None,
+            1.0,
+            2.0,
+            "meetup".to_string(),
+            "website".to_string(),
+            datetime!(2999-01-01 0:00 UTC),
+            None,
+            crate::db::main::event::schema::Status::Live,
+            Some(old_owner_id),
+            None,
+            None,
+            "other".to_string(),
+            &pool,
+        )
+        .await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/events").service(super::patch)),
+        )
+        .await;
+
+        for (name, role) in [
+            ("admin", Role::Admin),
+            ("event-manager", Role::EventManager),
+        ] {
+            let (_, secret) = seed_named_user_with_token(name, &[role], &pool).await?;
+            for body in [
+                serde_json::json!({ "submitted_by": target_id }),
+                serde_json::json!({ "submitted_by": null }),
+            ] {
+                let req = TestRequest::patch()
+                    .uri(&format!("/events/{}", event.id))
+                    .insert_header((header::AUTHORIZATION, format!("Bearer {secret}")))
+                    .set_json(body)
+                    .to_request();
+                let res = test::call_service(&app, req).await;
+                assert_eq!(
+                    res.status(),
+                    StatusCode::FORBIDDEN,
+                    "{name} must not be allowed to change the owner"
+                );
+            }
+        }
+
+        let stored = db::main::event::queries::select_by_id(event.id, &pool).await?;
+        assert_eq!(Some(old_owner_id), stored.submitted_by);
+        Ok(())
+    }
+
+    #[test]
+    async fn patch_owner_assignment_rejects_unknown_and_deleted_user() -> Result<()> {
+        let pool = pool();
+        let (_, root_secret) = seed_named_user_with_token("root", &[Role::Root], &pool).await?;
+        let event_id = insert_future_event(&pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool.clone()))
+                .service(scope("/events").service(super::patch)),
+        )
+        .await;
+
+        let req = TestRequest::patch()
+            .uri(&format!("/events/{event_id}"))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {root_secret}")))
+            .set_json(serde_json::json!({ "submitted_by": 999_999 }))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        let (deleted_id, _) =
+            seed_named_user_with_token("deleted-owner", &[Role::User], &pool).await?;
+        db::main::user::queries::set_deleted_at(deleted_id, Some(OffsetDateTime::now_utc()), &pool)
+            .await?;
+        let req = TestRequest::patch()
+            .uri(&format!("/events/{event_id}"))
+            .insert_header((header::AUTHORIZATION, format!("Bearer {root_secret}")))
+            .set_json(serde_json::json!({ "submitted_by": deleted_id }))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        let stored = db::main::event::queries::select_by_id(event_id, &pool).await?;
+        assert_eq!(None, stored.submitted_by);
         Ok(())
     }
 
