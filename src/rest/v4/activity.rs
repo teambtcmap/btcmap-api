@@ -226,7 +226,11 @@ pub async fn get(
         let mut combined: HashSet<ElementComment> = HashSet::new();
         for area in areas {
             let comments = db::main::element_comment::queries::select_created_between_for_area(
-                area, day_ago, period_end, &pool,
+                area,
+                day_ago,
+                period_end,
+                i64::MAX,
+                &pool,
             )
             .await
             .map_err(|_| RestApiError::database())?;

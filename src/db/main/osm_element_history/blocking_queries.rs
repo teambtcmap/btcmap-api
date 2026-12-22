@@ -2,6 +2,7 @@ use super::schema::{self, Columns, OsmElementHistory, OsmElementHistoryInput};
 use crate::db::main::area_element::schema as area_element_schema;
 use crate::db::main::element::schema as element_schema;
 use crate::db::main::osm_element::schema as osm_element_schema;
+use crate::db::main::user::schema as user_schema;
 use crate::Result;
 use rusqlite::{named_params, params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
@@ -173,11 +174,17 @@ pub struct HistorySnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct AreaHistoryRow {
+pub struct ActivityHistoryRow {
     pub place_id: i64,
     pub place_name: Option<String>,
+    pub user_id: Option<i64>,
     pub history: OsmElementHistory,
     pub previous: Option<HistorySnapshot>,
+}
+
+enum ActivityScope {
+    Area(i64),
+    Place(i64),
 }
 
 /// Returns recent OSM history versions for all active places linked to an
@@ -189,7 +196,61 @@ pub fn select_area_activity(
     since: OffsetDateTime,
     limit: i64,
     conn: &Connection,
-) -> Result<Vec<AreaHistoryRow>> {
+) -> Result<Vec<ActivityHistoryRow>> {
+    select_activity(ActivityScope::Area(area_id), since, limit, conn)
+}
+
+/// Returns recent OSM history versions for a single active place. The place is
+/// mapped to `osm_element` as its archive identity, and the previous version
+/// is joined in so callers can describe exact tag changes.
+pub fn select_place_history(
+    place_id: i64,
+    since: OffsetDateTime,
+    limit: i64,
+    conn: &Connection,
+) -> Result<Vec<ActivityHistoryRow>> {
+    select_activity(ActivityScope::Place(place_id), since, limit, conn)
+}
+
+fn select_activity(
+    scope: ActivityScope,
+    since: OffsetDateTime,
+    limit: i64,
+    conn: &Connection,
+) -> Result<Vec<ActivityHistoryRow>> {
+    let (scope_id, from_clause, scope_filter) = match scope {
+        ActivityScope::Area(area_id) => (
+            area_id,
+            format!(
+                r#"{area_element} ae
+            JOIN {element} e
+              ON e.{element_id} = ae.{ae_element_id}
+             AND e.{element_deleted_at} IS NULL"#,
+                area_element = area_element_schema::TABLE_NAME,
+                element = element_schema::TABLE_NAME,
+                element_id = element_schema::Columns::Id.as_ref(),
+                ae_element_id = area_element_schema::Columns::ElementId.as_ref(),
+                element_deleted_at = element_schema::Columns::DeletedAt.as_ref(),
+            ),
+            format!(
+                r#"ae.{ae_area_id} = ?1
+              AND ae.{ae_deleted_at} IS NULL"#,
+                ae_area_id = area_element_schema::Columns::AreaId.as_ref(),
+                ae_deleted_at = area_element_schema::Columns::DeletedAt.as_ref(),
+            ),
+        ),
+        ActivityScope::Place(place_id) => (
+            place_id,
+            format!("{element} e", element = element_schema::TABLE_NAME),
+            format!(
+                r#"e.{element_id} = ?1
+              AND e.{element_deleted_at} IS NULL"#,
+                element_id = element_schema::Columns::Id.as_ref(),
+                element_deleted_at = element_schema::Columns::DeletedAt.as_ref(),
+            ),
+        ),
+    };
+
     let sql = format!(
         r#"
             SELECT
@@ -216,11 +277,9 @@ pub fn select_area_activity(
                 p.{tags} AS prev_tags,
                 p.{visible} AS prev_visible,
                 p.{lat} AS prev_lat,
-                p.{lon} AS prev_lon
-            FROM {area_element} ae
-            JOIN {element} e
-              ON e.{element_id} = ae.{ae_element_id}
-             AND e.{element_deleted_at} IS NULL
+                p.{lon} AS prev_lon,
+                u.{user_id} AS user_id
+            FROM {from_clause}
             JOIN {osm_element} oe
               ON oe.{oe_type} = e.{element_osm_type}
              AND oe.{oe_osm_id} = e.{element_osm_id}
@@ -237,12 +296,15 @@ pub fn select_area_activity(
                    AND p2.{osm_id} = h.{osm_id}
                    AND p2.{version} < h.{version}
              )
-            WHERE ae.{ae_area_id} = ?1
-              AND ae.{ae_deleted_at} IS NULL
+            LEFT JOIN {user_table} u
+              ON u.{user_osm_id} = h.{uid}
+            WHERE {scope_filter}
               AND julianday(h.{edited_at}) >= julianday(?2)
             ORDER BY julianday(h.{edited_at}) DESC, h.{id} DESC
             LIMIT ?3
         "#,
+        from_clause = from_clause,
+        scope_filter = scope_filter,
         id = Columns::Id.as_ref(),
         osm_type = Columns::OsmType.as_ref(),
         osm_id = Columns::OsmId.as_ref(),
@@ -258,13 +320,7 @@ pub fn select_area_activity(
         user = Columns::User.as_ref(),
         edited_at = Columns::EditedAt.as_ref(),
         recorded_at = Columns::RecordedAt.as_ref(),
-        area_element = area_element_schema::TABLE_NAME,
-        ae_area_id = area_element_schema::Columns::AreaId.as_ref(),
-        ae_element_id = area_element_schema::Columns::ElementId.as_ref(),
-        ae_deleted_at = area_element_schema::Columns::DeletedAt.as_ref(),
-        element = element_schema::TABLE_NAME,
         element_id = element_schema::Columns::Id.as_ref(),
-        element_deleted_at = element_schema::Columns::DeletedAt.as_ref(),
         element_osm_type = element_schema::Columns::OsmType.as_ref(),
         element_osm_id = element_schema::Columns::OsmId.as_ref(),
         overpass_data = element_schema::Columns::OverpassData.as_ref(),
@@ -272,13 +328,17 @@ pub fn select_area_activity(
         oe_type = osm_element_schema::Columns::Type.as_ref(),
         oe_osm_id = osm_element_schema::Columns::OsmId.as_ref(),
         history = schema::TABLE_NAME,
+        user_table = user_schema::TABLE_NAME,
+        user_id = user_schema::Columns::Id.as_ref(),
+        user_osm_id = user_schema::Columns::OsmId.as_ref(),
     );
 
     conn.prepare(&sql)?
-        .query_map(params![area_id, since.format(&Rfc3339)?, limit], |row| {
+        .query_map(params![scope_id, since.format(&Rfc3339)?, limit], |row| {
             let history = (OsmElementHistory::mapper())(row)?;
             let place_id: i64 = row.get("place_id")?;
             let place_name: Option<String> = row.get("place_name")?;
+            let user_id: Option<i64> = row.get("user_id")?;
 
             let prev_tags: Option<String> = row.get("prev_tags")?;
             let prev_tags: Option<Map<String, Value>> = prev_tags
@@ -305,9 +365,10 @@ pub fn select_area_activity(
                 _ => None,
             };
 
-            Ok(AreaHistoryRow {
+            Ok(ActivityHistoryRow {
                 place_id,
                 place_name,
+                user_id,
                 history,
                 previous,
             })

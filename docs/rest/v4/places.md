@@ -7,6 +7,7 @@ This document describes the endpoints for interacting with places in REST API v4
 - [Chronological Sync](#chronological-sync)
 - [Search](#search)
 - [Fetch Place](#fetch-place)
+- [Fetch Place History](#fetch-place-history)
 - [Fetch Place Comments](#fetch-place-comments)
 - [Fetch Place OpenGraph Image](#fetch-place-opengraph-image)
 - [Place Images](place-images.md)
@@ -264,6 +265,102 @@ curl 'https://api.btcmap.org/v4/places/5005?fields=id,name,phone,website'
   "website": "https://www.casanovabaden.ch"
 }
 ```
+
+### Fetch Place History
+
+```bash
+curl https://api.btcmap.org/v4/places/{id}/history
+```
+
+Returns a newest-first merged history of events for a single place, in the same
+union format as [`/v4/areas/{id}/activity`](activity.md#get-area-activity-history).
+It supports both BTC Map numerical IDs and OSM IDs (`element_type:id`). Items
+have `type` set to `osm` (human-readable OSM tag/visibility/move edit history,
+with `summary` and `changes` following the same rules as the area endpoint),
+`comment` (public comment with `comment_id`, `comment`, `anonymous`, and
+optional author `user_id`), or `boost` (paid boost with `duration_days`). All
+events share `place_id`, optional `place_name`, and `date`. Pending-payment and
+deleted comments are omitted, as are OSM versions without a meaningful tag,
+visibility, or coordinate change. `user_id` on `osm` events is the BTC Map user
+linked to the edit's OSM account and is omitted when no BTC Map account is
+linked.
+
+This endpoint is **public** — no authentication header is required.
+
+#### Path Parameters
+
+| Parameter | Type | Example | Default | Description |
+|-----------|------|---------|---------|-------------|
+| `id` | String | `5` or `node:28` | - | **Required**. BTC Map numerical ID or OSM ID (`element_type:id`). |
+
+#### Query Parameters
+
+| Parameter | Type | Example | Default | Description |
+|-----------|------|---------|---------|-------------|
+| `days` | Integer | `7` | `30` | Lookback window in days. Must be `1 <= days <= 3650`. |
+| `limit` | Integer | `50` | `100` | Maximum merged events to return. Must be `>= 1`; values above `1000` are clamped to `1000`. |
+
+#### Examples
+
+##### Get History for a Place
+
+```bash
+curl 'https://api.btcmap.org/v4/places/5005/history?days=7'
+```
+
+```json
+[
+  {
+    "type": "osm",
+    "place_id": 5005,
+    "place_name": "Casanova",
+    "osm_type": "node",
+    "osm_id": 123456789,
+    "version": 3,
+    "changeset_id": 987654,
+    "user_id": 42,
+    "osm_user_id": 12345,
+    "osm_user_name": "alice",
+    "osm_url": "https://www.openstreetmap.org/node/123456789",
+    "summary": "alice changed website from https://old.example to https://new.example for Casanova",
+    "changes": [
+      {
+        "type": "tag_changed",
+        "key": "website",
+        "old_value": "https://old.example",
+        "new_value": "https://new.example",
+        "description": "Changed website from https://old.example to https://new.example"
+      }
+    ],
+    "date": "2026-04-20T12:00:00Z"
+  },
+  {
+    "type": "comment",
+    "place_id": 5005,
+    "place_name": "Casanova",
+    "comment_id": 1044,
+    "comment": "Great coffee",
+    "anonymous": false,
+    "user_id": 42,
+    "date": "2026-04-19T09:30:00Z"
+  },
+  {
+    "type": "boost",
+    "place_id": 5005,
+    "place_name": "Casanova",
+    "duration_days": 30,
+    "date": "2026-04-18T08:00:00Z"
+  }
+]
+```
+
+#### Error Cases
+
+| HTTP status | `code` | Condition |
+|-------------|--------|-----------|
+| 400 | `invalid_input` | `days` outside `[1, 3650]` or `limit < 1`. |
+| 400 | `invalid_input` | Place ID is longer than 128 characters. |
+| 404 | `not_found` | The place ID does not resolve to a place. |
 
 ### Fetch Place Comments
 

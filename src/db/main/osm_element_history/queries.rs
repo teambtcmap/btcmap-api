@@ -1,6 +1,6 @@
 use super::{
     blocking_queries,
-    blocking_queries::AreaHistoryRow,
+    blocking_queries::ActivityHistoryRow,
     schema::{OsmElementHistory, OsmElementHistoryInput},
 };
 use crate::Result;
@@ -53,9 +53,21 @@ pub async fn select_area_activity(
     since: OffsetDateTime,
     limit: i64,
     pool: &Pool,
-) -> Result<Vec<AreaHistoryRow>> {
+) -> Result<Vec<ActivityHistoryRow>> {
     pool.get()
         .await?
         .interact(move |conn| blocking_queries::select_area_activity(area_id, since, limit, conn))
+        .await?
+}
+
+pub async fn select_place_history(
+    place_id: i64,
+    since: OffsetDateTime,
+    limit: i64,
+    pool: &Pool,
+) -> Result<Vec<ActivityHistoryRow>> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_place_history(place_id, since, limit, conn))
         .await?
 }

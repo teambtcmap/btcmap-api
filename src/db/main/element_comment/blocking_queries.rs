@@ -268,43 +268,99 @@ pub fn select_created_between(
         .map_err(Into::into)
 }
 
-pub fn select_created_between_for_area(
-    area_id: i64,
+enum CommentScope {
+    Area(i64),
+    Element(i64),
+}
+
+fn select_created_between_for_scope(
+    scope: CommentScope,
     period_start: &OffsetDateTime,
     period_end: &OffsetDateTime,
+    limit: i64,
     conn: &Connection,
 ) -> Result<Vec<ElementComment>> {
+    let (scope_id, scope_filter) = match scope {
+        CommentScope::Area(area_id) => (
+            area_id,
+            format!(
+                r#"{element_id} IN (
+                SELECT element_id FROM {area_element_table}
+                WHERE area_id = ?1 AND deleted_at IS NULL
+            )"#,
+                element_id = Columns::ElementId.as_ref(),
+                area_element_table = crate::db::main::area_element::schema::TABLE_NAME,
+            ),
+        ),
+        CommentScope::Element(element_id) => (
+            element_id,
+            format!(
+                "{element_id} = ?1",
+                element_id = Columns::ElementId.as_ref()
+            ),
+        ),
+    };
     let sql = format!(
         r#"
             SELECT {projection}
             FROM {table}
             WHERE pending_payment = 0
-              AND {element_id} IN (
-                SELECT element_id FROM {area_element_table}
-                WHERE area_id = ?1 AND deleted_at IS NULL
-            )
+              AND {scope_filter}
               AND {deleted_at} IS NULL
-            AND julianday({created_at}) > julianday(?2) AND julianday({created_at}) < julianday(?3)
+              AND julianday({created_at}) > julianday(?2) AND julianday({created_at}) < julianday(?3)
             ORDER BY {created_at} DESC
+            LIMIT ?4
         "#,
         projection = ElementComment::projection(),
         table = schema::TABLE_NAME,
-        element_id = Columns::ElementId.as_ref(),
+        scope_filter = scope_filter,
         created_at = Columns::CreatedAt.as_ref(),
         deleted_at = Columns::DeletedAt.as_ref(),
-        area_element_table = crate::db::main::area_element::schema::TABLE_NAME,
     );
     conn.prepare(&sql)?
         .query_map(
             params![
-                area_id,
+                scope_id,
                 period_start.format(&Rfc3339)?,
                 period_end.format(&Rfc3339)?,
+                limit,
             ],
             ElementComment::mapper(),
         )?
         .collect::<Result<Vec<_>, _>>()
         .map_err(Into::into)
+}
+
+pub fn select_created_between_for_area(
+    area_id: i64,
+    period_start: &OffsetDateTime,
+    period_end: &OffsetDateTime,
+    limit: i64,
+    conn: &Connection,
+) -> Result<Vec<ElementComment>> {
+    select_created_between_for_scope(
+        CommentScope::Area(area_id),
+        period_start,
+        period_end,
+        limit,
+        conn,
+    )
+}
+
+pub fn select_created_between_for_element(
+    element_id: i64,
+    period_start: &OffsetDateTime,
+    period_end: &OffsetDateTime,
+    limit: i64,
+    conn: &Connection,
+) -> Result<Vec<ElementComment>> {
+    select_created_between_for_scope(
+        CommentScope::Element(element_id),
+        period_start,
+        period_end,
+        limit,
+        conn,
+    )
 }
 
 pub fn select_by_element_id(
@@ -791,10 +847,23 @@ mod test {
             10,
             &datetime!(1970-01-01 00:00:00 UTC),
             &(OffsetDateTime::now_utc() + Duration::hours(1)),
+            10,
             &conn,
         )?;
         assert_eq!(
             created_for_area.as_slice(),
+            std::slice::from_ref(&published)
+        );
+
+        let created_for_element = super::select_created_between_for_element(
+            1,
+            &datetime!(1970-01-01 00:00:00 UTC),
+            &(OffsetDateTime::now_utc() + Duration::hours(1)),
+            10,
+            &conn,
+        )?;
+        assert_eq!(
+            created_for_element.as_slice(),
             std::slice::from_ref(&published)
         );
 

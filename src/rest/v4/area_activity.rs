@@ -1,4 +1,10 @@
 use crate::db;
+use crate::db::main::element::schema::Element;
+use crate::db::main::element_comment::schema::ElementComment;
+use crate::db::main::invoice::schema::Invoice;
+use crate::db::main::invoice::schema::InvoiceStatus;
+use crate::db::main::invoice::schema::InvoicedService;
+use crate::db::main::osm_element_history::blocking_queries::ActivityHistoryRow;
 use crate::db::main::osm_element_history::blocking_queries::HistorySnapshot;
 use crate::db::main::osm_element_history::schema::OsmElementHistory;
 use crate::db::main::MainPool;
@@ -13,7 +19,8 @@ use actix_web::web::Query;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use time::format_description::well_known::Rfc3339;
 use time::Duration;
 use time::OffsetDateTime;
 
@@ -23,9 +30,9 @@ const DEFAULT_LIMIT: i64 = 100;
 const MAX_LIMIT: i64 = 1000;
 
 #[derive(Deserialize)]
-pub struct GetAreaActivityArgs {
-    days: Option<i64>,
-    limit: Option<i64>,
+pub(crate) struct GetActivityHistoryArgs {
+    pub(crate) days: Option<i64>,
+    pub(crate) limit: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, ts_rs::TS)]
@@ -63,6 +70,9 @@ pub struct AreaActivityItem {
     pub changeset_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
+    pub user_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
     pub osm_user_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -73,6 +83,60 @@ pub struct AreaActivityItem {
     #[serde(with = "time::serde::rfc3339", rename = "date")]
     #[ts(type = "string")]
     pub edited_at: OffsetDateTime,
+}
+
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct CommentActivityItem {
+    #[ts(type = "number")]
+    pub place_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place_name: Option<String>,
+    #[ts(type = "number")]
+    pub comment_id: i64,
+    pub comment: String,
+    pub anonymous: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub user_id: Option<i64>,
+    #[serde(with = "time::serde::rfc3339", rename = "date")]
+    #[ts(type = "string")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct BoostActivityItem {
+    #[ts(type = "number")]
+    pub place_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place_name: Option<String>,
+    #[ts(type = "number")]
+    pub duration_days: i64,
+    #[serde(with = "time::serde::rfc3339", rename = "date")]
+    #[ts(type = "string")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ActivityHistoryItem {
+    Osm(AreaActivityItem),
+    Comment(CommentActivityItem),
+    Boost(BoostActivityItem),
+}
+
+impl ActivityHistoryItem {
+    pub(crate) fn date(&self) -> OffsetDateTime {
+        match self {
+            Self::Osm(item) => item.edited_at,
+            Self::Comment(item) => item.created_at,
+            Self::Boost(item) => item.created_at,
+        }
+    }
 }
 
 fn value_to_string(value: &Value) -> String {
@@ -269,17 +333,14 @@ fn summarize(
     }
 }
 
-#[get("{id}/activity")]
-pub async fn get_by_area(
-    id: Path<String>,
-    args: Query<GetAreaActivityArgs>,
-    pool: Data<MainPool>,
-) -> Res<Vec<AreaActivityItem>> {
-    let id = id.into_inner();
+pub(crate) fn validate_id(id: &str) -> Result<(), RestApiError> {
     if id.len() > 128 {
         return Err(RestApiError::invalid_input("id too long"));
     }
+    Ok(())
+}
 
+pub(crate) fn activity_window(args: &GetActivityHistoryArgs) -> Result<(i64, i64), RestApiError> {
     let days = args.days.unwrap_or(DEFAULT_DAYS);
     if !(1..=MAX_DAYS).contains(&days) {
         return Err(RestApiError::invalid_input(format!(
@@ -293,22 +354,11 @@ pub async fn get_by_area(
         }
         Some(limit) => limit.min(MAX_LIMIT),
     };
+    Ok((days, limit))
+}
 
-    let area = db::main::area::queries::select_by_id_or_alias(id, &pool)
-        .await
-        .map_err(|error| match error {
-            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
-            _ => RestApiError::database(),
-        })?;
-
-    let since = OffsetDateTime::now_utc() - Duration::days(days);
-    let rows =
-        db::main::osm_element_history::queries::select_area_activity(area.id, since, limit, &pool)
-            .await
-            .map_err(|_| RestApiError::database())?;
-
-    let items = rows
-        .into_iter()
+fn build_osm_items(rows: Vec<ActivityHistoryRow>) -> Vec<AreaActivityItem> {
+    rows.into_iter()
         .filter_map(|row| {
             let changes = diff_history(&row.history, row.previous.as_ref());
             if changes.is_empty() {
@@ -332,6 +382,7 @@ pub async fn get_by_area(
                 osm_id: history.osm_id,
                 version: history.version,
                 changeset_id: history.changeset_id,
+                user_id: row.user_id,
                 osm_user_id: history.uid,
                 osm_user_name: history.user,
                 summary,
@@ -339,7 +390,209 @@ pub async fn get_by_area(
                 edited_at: history.edited_at,
             })
         })
+        .collect()
+}
+
+fn build_comment_item(
+    comment: ElementComment,
+    place_name: Option<String>,
+) -> Option<CommentActivityItem> {
+    if comment.deleted_at.is_some() || comment.pending_payment {
+        return None;
+    }
+    let user_id = if comment.anonymous {
+        None
+    } else {
+        comment.user_id
+    };
+    Some(CommentActivityItem {
+        place_id: comment.element_id,
+        place_name,
+        comment_id: comment.id,
+        comment: comment.comment,
+        anonymous: comment.anonymous,
+        user_id,
+        created_at: comment.created_at,
+    })
+}
+
+struct PaidBoost {
+    element_id: i64,
+    duration_days: i64,
+    created_at: OffsetDateTime,
+}
+
+fn paid_boost_events(
+    invoices: Vec<Invoice>,
+    since: OffsetDateTime,
+    period_end: OffsetDateTime,
+) -> Result<Vec<PaidBoost>, RestApiError> {
+    let mut events = Vec::new();
+    for invoice in invoices {
+        let InvoicedService::Boost {
+            element_id,
+            duration_days,
+        } = invoice.service()
+        else {
+            continue;
+        };
+        let created_at = OffsetDateTime::parse(&invoice.created_at, &Rfc3339)
+            .map_err(|_| RestApiError::database())?;
+        if created_at < since || created_at >= period_end {
+            continue;
+        }
+        events.push(PaidBoost {
+            element_id,
+            duration_days,
+            created_at,
+        });
+    }
+    events.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+    Ok(events)
+}
+
+fn build_boost_item(boost: PaidBoost, place_name: Option<String>) -> BoostActivityItem {
+    BoostActivityItem {
+        place_id: boost.element_id,
+        place_name,
+        duration_days: boost.duration_days,
+        created_at: boost.created_at,
+    }
+}
+
+fn finalize_items(mut items: Vec<ActivityHistoryItem>, limit: i64) -> Vec<ActivityHistoryItem> {
+    items.sort_by_key(|item| std::cmp::Reverse(item.date()));
+    items.truncate(limit as usize);
+    items
+}
+
+async fn load_area_history(
+    area_id: i64,
+    since: OffsetDateTime,
+    period_end: OffsetDateTime,
+    limit: i64,
+    pool: &MainPool,
+) -> Result<Vec<ActivityHistoryItem>, RestApiError> {
+    let rows =
+        db::main::osm_element_history::queries::select_area_activity(area_id, since, limit, pool)
+            .await
+            .map_err(|_| RestApiError::database())?;
+    let mut items: Vec<ActivityHistoryItem> = build_osm_items(rows)
+        .into_iter()
+        .map(ActivityHistoryItem::Osm)
         .collect();
+
+    let comments = db::main::element_comment::queries::select_created_between_for_area(
+        area_id, since, period_end, limit, pool,
+    )
+    .await
+    .map_err(|_| RestApiError::database())?;
+    for comment in comments {
+        let element = db::main::element::queries::select_by_id(comment.element_id, pool)
+            .await
+            .map_err(|_| RestApiError::database())?;
+        if let Some(item) = build_comment_item(comment, Some(element.name(None))) {
+            items.push(ActivityHistoryItem::Comment(item));
+        }
+    }
+
+    let paid_invoices = db::main::invoice::queries::select_by_status(InvoiceStatus::Paid, pool)
+        .await
+        .map_err(|_| RestApiError::database())?;
+    let boosts = paid_boost_events(paid_invoices, since, period_end)?;
+    if !boosts.is_empty() {
+        let area_element_ids: HashSet<i64> =
+            db::main::area_element::queries::select_by_area_id(area_id, false, pool)
+                .await
+                .map_err(|_| RestApiError::database())?
+                .into_iter()
+                .map(|it| it.element_id)
+                .collect();
+        for boost in boosts
+            .into_iter()
+            .filter(|it| area_element_ids.contains(&it.element_id))
+            .take(limit as usize)
+        {
+            let element = db::main::element::queries::select_by_id(boost.element_id, pool)
+                .await
+                .map_err(|_| RestApiError::database())?;
+            items.push(ActivityHistoryItem::Boost(build_boost_item(
+                boost,
+                Some(element.name(None)),
+            )));
+        }
+    }
+
+    Ok(finalize_items(items, limit))
+}
+
+pub(crate) async fn load_place_history(
+    place: &Element,
+    since: OffsetDateTime,
+    period_end: OffsetDateTime,
+    limit: i64,
+    pool: &MainPool,
+) -> Result<Vec<ActivityHistoryItem>, RestApiError> {
+    let place_name = Some(place.name(None));
+    let rows =
+        db::main::osm_element_history::queries::select_place_history(place.id, since, limit, pool)
+            .await
+            .map_err(|_| RestApiError::database())?;
+    let mut items: Vec<ActivityHistoryItem> = build_osm_items(rows)
+        .into_iter()
+        .map(ActivityHistoryItem::Osm)
+        .collect();
+
+    let comments = db::main::element_comment::queries::select_created_between_for_element(
+        place.id, since, period_end, limit, pool,
+    )
+    .await
+    .map_err(|_| RestApiError::database())?;
+    for comment in comments {
+        if let Some(item) = build_comment_item(comment, place_name.clone()) {
+            items.push(ActivityHistoryItem::Comment(item));
+        }
+    }
+
+    let paid_invoices = db::main::invoice::queries::select_by_status(InvoiceStatus::Paid, pool)
+        .await
+        .map_err(|_| RestApiError::database())?;
+    let boosts: Vec<PaidBoost> = paid_boost_events(paid_invoices, since, period_end)?
+        .into_iter()
+        .filter(|it| it.element_id == place.id)
+        .take(limit as usize)
+        .collect();
+    for boost in boosts {
+        items.push(ActivityHistoryItem::Boost(build_boost_item(
+            boost,
+            place_name.clone(),
+        )));
+    }
+
+    Ok(finalize_items(items, limit))
+}
+
+#[get("{id}/activity")]
+pub async fn get_by_area(
+    id: Path<String>,
+    args: Query<GetActivityHistoryArgs>,
+    pool: Data<MainPool>,
+) -> Res<Vec<ActivityHistoryItem>> {
+    let id = id.into_inner();
+    validate_id(&id)?;
+    let (days, limit) = activity_window(&args)?;
+
+    let area = db::main::area::queries::select_by_id_or_alias(id, &pool)
+        .await
+        .map_err(|error| match error {
+            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
+            _ => RestApiError::database(),
+        })?;
+
+    let now = OffsetDateTime::now_utc();
+    let since = now - Duration::days(days);
+    let period_end = now + Duration::seconds(1);
+    let items = load_area_history(area.id, since, period_end, limit, &pool).await?;
 
     Ok(Json(items))
 }
@@ -366,6 +619,16 @@ mod test {
             tags.insert((*key).to_string(), json!(value));
         }
         tags
+    }
+
+    fn osm_items(items: &[ActivityHistoryItem]) -> Vec<&AreaActivityItem> {
+        items
+            .iter()
+            .map(|item| match item {
+                ActivityHistoryItem::Osm(item) => item,
+                _ => panic!("expected osm item"),
+            })
+            .collect()
     }
 
     async fn setup_place(
@@ -436,6 +699,84 @@ mod test {
     }
 
     #[test]
+    async fn includes_btcmap_user_id_when_osm_user_is_linked() -> crate::Result<()> {
+        use crate::db::main::user::schema::Role;
+
+        let pool = pool();
+        let area = db::main::area::queries::insert(Area::mock_tags(), &pool).await?;
+        setup_place(&pool, area.id, 100, "Cafe").await?;
+        let user = db::main::user::queries::insert_with_osm(
+            "alice",
+            "pwd",
+            10,
+            Some("alice".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        let now = OffsetDateTime::now_utc();
+        insert_history(
+            &pool,
+            100,
+            1,
+            true,
+            tags(&[("name", "Cafe"), ("currency:XBT", "yes")]),
+            now - Duration::days(1),
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(super::get_by_area),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri(&format!("/{}/activity?days=7", area.id))
+            .to_request();
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
+
+        assert_eq!(1, res.len());
+        assert_eq!(Some(user.id), res[0].user_id);
+        assert_eq!(Some(10), res[0].osm_user_id);
+        Ok(())
+    }
+
+    #[test]
+    async fn omits_btcmap_user_id_when_osm_user_is_unlinked() -> crate::Result<()> {
+        let pool = pool();
+        let area = db::main::area::queries::insert(Area::mock_tags(), &pool).await?;
+        setup_place(&pool, area.id, 100, "Cafe").await?;
+        let now = OffsetDateTime::now_utc();
+        insert_history(
+            &pool,
+            100,
+            1,
+            true,
+            tags(&[("name", "Cafe"), ("currency:XBT", "yes")]),
+            now - Duration::days(1),
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(super::get_by_area),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri(&format!("/{}/activity?days=7", area.id))
+            .to_request();
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
+
+        assert_eq!(1, res.len());
+        assert_eq!(None, res[0].user_id);
+        Ok(())
+    }
+
+    #[test]
     async fn unknown_area_returns_404() -> crate::Result<()> {
         let app = test::init_service(
             App::new()
@@ -464,7 +805,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
         assert!(res.is_empty());
         Ok(())
     }
@@ -513,7 +855,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!(2, res[0].version);
@@ -586,7 +929,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!("alice updated 3 tags for New Cafe", res[0].summary);
@@ -638,7 +982,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!("alice verified Cafe", res[0].summary);
@@ -686,7 +1031,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!("alice added Old Cafe", res[0].summary);
@@ -738,7 +1084,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!(
@@ -790,7 +1137,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!("alice moved Cafe", res[0].summary);
@@ -840,7 +1188,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!("alice verified Cafe", res[0].summary);
@@ -882,7 +1231,8 @@ mod test {
         let req = TestRequest::get()
             .uri(&format!("/{}/activity?days=7", area.id))
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(1, res.len());
         assert_eq!(
@@ -930,7 +1280,8 @@ mod test {
         let req = TestRequest::get()
             .uri("/alias/activity?days=7")
             .to_request();
-        let res: Vec<AreaActivityItem> = test::call_and_read_body_json(&app, req).await;
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+        let res = osm_items(&res);
 
         assert_eq!(2, res.len());
         assert_eq!(100, res[0].osm_id);
@@ -938,6 +1289,147 @@ mod test {
         assert_eq!("Deleted place from OpenStreetMap", res[0].summary);
         assert_eq!(1, res[1].version);
         assert!(res.iter().all(|it| it.osm_id == 100));
+        Ok(())
+    }
+
+    #[test]
+    async fn combines_osm_comments_and_boosts_for_the_area() -> crate::Result<()> {
+        use crate::db::main::invoice::schema::InvoiceStatus;
+        use crate::db::main::user::schema::Role;
+
+        let pool = pool();
+        let area = db::main::area::queries::insert(Area::mock_tags(), &pool).await?;
+        let other = db::main::area::queries::insert(Area::mock_tags(), &pool).await?;
+        let place_id = setup_place(&pool, area.id, 100, "Cafe").await?;
+        let other_place_id = setup_place(&pool, other.id, 200, "Other Cafe").await?;
+        let user = db::main::user::queries::insert_with_osm(
+            "alice",
+            "pwd",
+            10,
+            Some("alice".into()),
+            &[Role::User],
+            &pool,
+        )
+        .await?;
+        let now = OffsetDateTime::now_utc();
+
+        insert_history(
+            &pool,
+            100,
+            1,
+            true,
+            tags(&[("name", "Cafe"), ("currency:XBT", "yes")]),
+            now - Duration::days(2),
+        )
+        .await?;
+        db::main::element_comment::queries::insert(
+            place_id,
+            "Great coffee",
+            Some(user.id),
+            false,
+            &pool,
+        )
+        .await?;
+        db::main::element_comment::queries::insert(
+            place_id,
+            "Anonymous note",
+            Some(user.id),
+            true,
+            &pool,
+        )
+        .await?;
+        db::main::element_comment::queries::insert(
+            other_place_id,
+            "Other place comment",
+            None,
+            true,
+            &pool,
+        )
+        .await?;
+        db::main::invoice::queries::insert(
+            "test",
+            &format!("element_boost:{place_id}:30"),
+            1000,
+            "hash-1",
+            "request-1",
+            InvoiceStatus::Paid,
+            &pool,
+        )
+        .await?;
+        db::main::invoice::queries::insert(
+            "test",
+            &format!("element_boost:{other_place_id}:30"),
+            1000,
+            "hash-2",
+            "request-2",
+            InvoiceStatus::Paid,
+            &pool,
+        )
+        .await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(super::get_by_area),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri(&format!("/{}/activity?days=7", area.id))
+            .to_request();
+        let res: Vec<ActivityHistoryItem> = test::call_and_read_body_json(&app, req).await;
+
+        assert_eq!(4, res.len());
+        assert!(res.windows(2).all(|w| w[0].date() >= w[1].date()));
+        assert!(res.iter().all(|item| match item {
+            ActivityHistoryItem::Osm(item) => item.place_id == place_id,
+            ActivityHistoryItem::Comment(item) => item.place_id == place_id,
+            ActivityHistoryItem::Boost(item) => item.place_id == place_id,
+        }));
+
+        let osm: Vec<&AreaActivityItem> = res
+            .iter()
+            .filter_map(|item| match item {
+                ActivityHistoryItem::Osm(item) => Some(item),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(1, osm.len());
+        assert_eq!("alice added Cafe", osm[0].summary);
+
+        let comments: Vec<&CommentActivityItem> = res
+            .iter()
+            .filter_map(|item| match item {
+                ActivityHistoryItem::Comment(item) => Some(item),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(2, comments.len());
+        let public = comments
+            .iter()
+            .find(|item| item.comment == "Great coffee")
+            .unwrap();
+        assert_eq!(place_id, public.place_id);
+        assert_eq!(Some("Cafe".to_string()), public.place_name);
+        assert!(!public.anonymous);
+        assert_eq!(Some(user.id), public.user_id);
+        let anonymous = comments
+            .iter()
+            .find(|item| item.comment == "Anonymous note")
+            .unwrap();
+        assert!(anonymous.anonymous);
+        assert_eq!(None, anonymous.user_id);
+
+        let boosts: Vec<&BoostActivityItem> = res
+            .iter()
+            .filter_map(|item| match item {
+                ActivityHistoryItem::Boost(item) => Some(item),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(1, boosts.len());
+        assert_eq!(place_id, boosts[0].place_id);
+        assert_eq!(Some("Cafe".to_string()), boosts[0].place_name);
+        assert_eq!(30, boosts[0].duration_days);
         Ok(())
     }
 

@@ -208,7 +208,8 @@ async fn main() -> Result<()> {
                             .service(rest::v4::place_images::get_by_place_id_and_image_id)
                             .service(rest::v4::place_images::post)
                             .service(rest::v4::place_images::delete_by_place_id_and_image_id)
-                            .service(rest::v4::places::get_by_id_activity),
+                            .service(rest::v4::places::get_by_id_activity)
+                            .service(rest::v4::place_history::get_by_place),
                     )
                     .service(scope("invoices").service(rest::v4::invoices::get_by_id))
                     .service(
