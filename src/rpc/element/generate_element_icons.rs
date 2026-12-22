@@ -40,16 +40,10 @@ async fn generate_element_icons(pool: &Pool) -> Result<Vec<UpdatedElement>> {
     )
     .await?;
     for element in elements {
-        let old_icon = element.tag("icon:android").as_str().unwrap_or_default();
+        let old_icon = element.icon.as_deref().unwrap_or_default();
         let new_icon = element.overpass_data.generate_android_icon();
         if old_icon != new_icon {
-            db::main::element::queries::set_tag(
-                element.id,
-                "icon:android",
-                &new_icon.clone().into(),
-                pool,
-            )
-            .await?;
+            db::main::element::queries::set_icon(element.id, Some(new_icon.clone()), pool).await?;
             updated_elements.push(UpdatedElement {
                 id: element.id,
                 osm_url: element.osm_url(),
@@ -1719,11 +1713,8 @@ mod test {
             &pool,
         )
         .await?;
-        assert_eq!(
-            "golf_course",
-            elements[0].tag("icon:android").as_str().unwrap()
-        );
-        assert_eq!("factory", elements[1].tag("icon:android").as_str().unwrap());
+        assert_eq!("golf_course", elements[0].icon.as_deref().unwrap());
+        assert_eq!("factory", elements[1].icon.as_deref().unwrap());
         Ok(())
     }
 

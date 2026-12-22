@@ -266,9 +266,8 @@ fn get_misspelled_tag_issues(element: &Element) -> Vec<Issue> {
 }
 
 fn get_missing_icon_issue(element: &Element) -> Option<Issue> {
-    if element.tag("icon:android").as_str().unwrap_or_default() == ""
-        || element.tag("icon:android").as_str().unwrap_or_default() == "question_mark"
-    {
+    let icon = element.icon.as_deref().unwrap_or_default();
+    if icon.is_empty() || icon == "question_mark" {
         return Some(Issue {
             r#type: "missing_icon".into(),
             severity: 400,
@@ -574,6 +573,7 @@ mod test {
             osm_type: "node".into(),
             osm_id: 1,
             tags: Map::new(),
+            icon: None,
             lat: Some(lat),
             lon: Some(lon),
             created_at: OffsetDateTime::UNIX_EPOCH,

@@ -22,6 +22,6 @@ pub async fn run(params: Params, pool: &Pool) -> Result<Res> {
         db::main::element::queries::remove_tag(element.id, &params.tag_name, pool).await?;
     Ok(Res {
         id: element.id,
-        tags: element.tags,
+        tags: element.legacy_tags(),
     })
 }

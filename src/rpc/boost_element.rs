@@ -24,7 +24,7 @@ pub async fn run(params: Params, pool: &Pool) -> Result<Res> {
     let element = boost(&params.id, params.days, pool).await?;
     Ok(Res {
         id: element.id,
-        tags: element.tags,
+        tags: element.legacy_tags(),
     })
 }
 

@@ -321,12 +321,18 @@ pub fn patch_tags(id: i64, tags: &Map<String, Value>, conn: &Connection) -> Resu
 }
 
 pub fn set_tag(id: i64, name: &str, value: &Value, conn: &Connection) -> Result<Element> {
+    if name == "icon:android" {
+        return set_icon(id, value.as_str(), conn);
+    }
     let mut patch_set = Map::new();
     patch_set.insert(name.into(), value.clone());
     patch_tags(id, &patch_set, conn)
 }
 
 pub fn remove_tag(element_id: i64, tag_name: &str, conn: &Connection) -> Result<Element> {
+    if tag_name == "icon:android" {
+        return set_icon(element_id, None, conn);
+    }
     let sql = format!(
         r#"
             UPDATE {table}
@@ -339,6 +345,21 @@ pub fn remove_tag(element_id: i64, tag_name: &str, conn: &Connection) -> Result<
     );
     conn.execute(&sql, params![element_id, format!("$.{tag_name}"),])?;
     select_by_id(element_id, conn)
+}
+
+pub fn set_icon(id: i64, icon: Option<&str>, conn: &Connection) -> Result<Element> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {icon} = ?2
+            WHERE {id} = ?1
+        "#,
+        table = schema::TABLE_NAME,
+        icon = Columns::Icon.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.execute(&sql, params![id, icon])?;
+    select_by_id(id, conn)
 }
 
 pub fn set_lat_lon(id: i64, lat: f64, lon: f64, conn: &Connection) -> Result<Element> {
@@ -775,6 +796,37 @@ mod test {
         let element = super::insert(&OverpassElement::mock(1), &conn)?;
         let element = super::set_tag(element.id, tag_name, &tag_value, &conn)?;
         assert_eq!(tag_value, element.tags[tag_name]);
+        Ok(())
+    }
+
+    #[test]
+    fn set_icon() -> Result<()> {
+        let conn = conn();
+        let element = super::insert(&OverpassElement::mock(1), &conn)?;
+        assert_eq!(None, element.icon);
+        let element = super::set_icon(element.id, Some("storefront"), &conn)?;
+        assert_eq!(Some("storefront".to_string()), element.icon);
+        assert_eq!("storefront", element.icon("question_mark"));
+        let element = super::set_icon(element.id, None, &conn)?;
+        assert_eq!(None, element.icon);
+        assert_eq!("question_mark", element.icon("question_mark"));
+        Ok(())
+    }
+
+    #[test]
+    fn icon_android_tag_routes_to_icon_column() -> Result<()> {
+        let conn = conn();
+        let element = super::insert(&OverpassElement::mock(1), &conn)?;
+        let element = super::set_tag(element.id, "icon:android", &json!("storefront"), &conn)?;
+        assert_eq!(Some("storefront".to_string()), element.icon);
+        assert!(!element.tags.contains_key("icon:android"));
+        assert_eq!(
+            Some(&json!("storefront")),
+            element.legacy_tags().get("icon:android")
+        );
+        let element = super::remove_tag(element.id, "icon:android", &conn)?;
+        assert_eq!(None, element.icon);
+        assert!(!element.legacy_tags().contains_key("icon:android"));
         Ok(())
     }
 

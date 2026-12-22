@@ -143,6 +143,13 @@ pub async fn remove_tag(
         .await?
 }
 
+pub async fn set_icon(id: i64, icon: Option<String>, pool: &Pool) -> Result<Element> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::set_icon(id, icon.as_deref(), conn))
+        .await?
+}
+
 pub async fn set_lat_lon(id: i64, lat: f64, lon: f64, pool: &Pool) -> Result<Element> {
     pool.get()
         .await?

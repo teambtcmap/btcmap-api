@@ -38,13 +38,13 @@ pub struct GetItem {
 
 impl From<Element> for GetItem {
     fn from(val: Element) -> GetItem {
-        let overpass_data = if val.deleted_at.is_none() {
-            Some(val.overpass_data)
+        let tags = if val.deleted_at.is_none() {
+            Some(val.legacy_tags())
         } else {
             None
         };
-        let tags = if val.deleted_at.is_none() {
-            Some(val.tags)
+        let overpass_data = if val.deleted_at.is_none() {
+            Some(val.overpass_data)
         } else {
             None
         };
@@ -156,6 +156,28 @@ mod test {
             .to_request();
         let res: Vec<super::GetItem> = test::call_and_read_body_json(&app, req).await;
         assert_eq!(res, vec![element.into()]);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_exposes_icon_as_legacy_tag() -> Result<()> {
+        let pool = pool();
+        let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
+        db::main::element::queries::set_icon(element.id, Some("storefront".into()), &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/").service(super::get)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri("/?updated_since=2020-01-01T00:00:00Z&limit=1")
+            .to_request();
+        let res: Vec<super::GetItem> = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(
+            Some(&serde_json::json!("storefront")),
+            res[0].tags.as_ref().unwrap().get("icon:android")
+        );
         Ok(())
     }
 

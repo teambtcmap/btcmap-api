@@ -37,10 +37,11 @@ pub struct GetItem {
 
 impl From<Element> for GetItem {
     fn from(val: Element) -> GetItem {
+        let tags = val.legacy_tags();
         GetItem {
             id: val.osm_id(),
             osm_json: val.overpass_data,
-            tags: val.tags,
+            tags,
             created_at: val.created_at,
             updated_at: val.updated_at,
             deleted_at: val
@@ -180,6 +181,29 @@ mod test {
             .to_request();
         let res: Vec<GetItem> = test::call_and_read_body_json(&app, req).await;
         assert_eq!(res.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_exposes_icon_as_legacy_tag() -> Result<()> {
+        let pool = pool();
+        let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
+        let element =
+            db::main::element::queries::set_icon(element.id, Some("storefront".into()), &pool)
+                .await?;
+        assert!(!element.tags.contains_key("icon:android"));
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/").service(super::get)),
+        )
+        .await;
+        let req = TestRequest::get().uri("/?limit=100").to_request();
+        let res: Vec<GetItem> = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(
+            Some(&serde_json::json!("storefront")),
+            res[0].tags.get("icon:android")
+        );
         Ok(())
     }
 

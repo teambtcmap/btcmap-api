@@ -289,15 +289,11 @@ pub async fn sync_updated_elements(
         )
         .await?;
         let new_android_icon = updated_element.overpass_data.generate_android_icon();
-        let old_android_icon = cached_element
-            .tag("icon:android")
-            .as_str()
-            .unwrap_or_default();
+        let old_android_icon = cached_element.icon.as_deref().unwrap_or_default();
         if new_android_icon != old_android_icon {
-            updated_element = db::main::element::queries::set_tag(
+            updated_element = db::main::element::queries::set_icon(
                 updated_element.id,
-                "icon:android",
-                &new_android_icon.clone().into(),
+                Some(new_android_icon),
                 pool,
             )
             .await?;
@@ -355,13 +351,8 @@ pub async fn sync_new_elements(
             pool,
         )
         .await?;
-        let element = db::main::element::queries::set_tag(
-            element.id,
-            "icon:android",
-            &android_icon.clone().into(),
-            pool,
-        )
-        .await?;
+        let element =
+            db::main::element::queries::set_icon(element.id, Some(android_icon), pool).await?;
         service::element::generate_issues(vec![&element], pool).await?;
         //area_element::service::generate_mapping(&vec![element], &sp)?;
     }

@@ -31,7 +31,7 @@ CREATE TABLE element(
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
     deleted_at TEXT
-, lat REAL, lon REAL, osm_type TEXT, osm_id INTEGER) STRICT;
+, lat REAL, lon REAL, osm_type TEXT, osm_id INTEGER, icon TEXT) STRICT;
 CREATE TABLE IF NOT EXISTS "element_event"(
     id INTEGER PRIMARY KEY NOT NULL,
     user_id INTEGER NOT NULL REFERENCES "osm_user"(id),
@@ -324,7 +324,7 @@ CREATE TRIGGER place_report_updated_at UPDATE OF place_id, origin_id, type, extr
 BEGIN
     UPDATE place_report SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
-CREATE TRIGGER element_updated_at UPDATE OF overpass_data, osm_type, osm_id, tags, lat, lon, created_at, deleted_at ON element
+CREATE TRIGGER element_updated_at UPDATE OF overpass_data, osm_type, osm_id, tags, icon, lat, lon, created_at, deleted_at ON element
 BEGIN
     UPDATE element SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;

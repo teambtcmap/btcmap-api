@@ -25,6 +25,6 @@ pub async fn run(params: Params, pool: &Pool) -> Result<Res> {
             .await?;
     Ok(Res {
         id: element.id,
-        tags: element.tags,
+        tags: element.legacy_tags(),
     })
 }
