@@ -167,10 +167,10 @@ curl -sS \
   -X POST http://127.0.0.1:8000/rpc \
   -H 'Content-Type: application/json' \
   -H 'Authorization: Bearer opencode' \
-  -d '{"jsonrpc":"2.0","id":"1","method":"get_element","params":{"id":1}}'
+  -d '{"jsonrpc":"2.0","id":"1","method":"dashboard","params":{}}'
 ```
 - Endpoint: `POST /rpc` (not `/v2/rpc` or `/v3/rpc` — there's no version prefix).
-- Method names are `snake_case` (e.g. `get_element`, `dashboard`).
+- Method names are `snake_case` (e.g. `get_area_dashboard`, `dashboard`).
 - Response is JSON-RPC 2.0: `result` on success, `error` with `code`/`message`/`data` on failure.
 - For slow calls, add `--max-time 180` to `curl`.
 

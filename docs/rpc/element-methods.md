@@ -5,7 +5,6 @@ This document describes the available RPC methods for interacting with elements.
 
 ## Table of Contents
 
-- [get_element](#get_element) - Retrieve a specific element by ID
 - [set_element_tag](#set_element_tag) - Set a tag on an element
 - [remove_element_tag](#remove_element_tag) - Remove a tag from an element
 - [get_boosted_elements](#get_boosted_elements) - Get elements that have been boosted
@@ -22,46 +21,6 @@ This document describes the available RPC methods for interacting with elements.
 - [get_element_issues](#get_element_issues) - Get issues associated with elements
 
 ## Methods
-
-### get_element
-
-Retrieves a specific element by its ID.
-
-**Required Admin Action**: None (publicly accessible)
-
-#### Request
-
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "get_element",
-  "params": {
-    "id": 123456
-  },
-  "id": 1
-}
-```
-
-#### Response
-
-```json
-{
-  "jsonrpc": "2.0",
-  "result": {
-    "element": {
-      "id": 123456,
-      "osm_type": "node",
-      "osm_id": 123456,
-      "tags": {
-        "name": "Bitcoin Coffee",
-        "amenity": "cafe",
-        "currency:XBT": "yes"
-      }
-    }
-  },
-  "id": 1
-}
-```
 
 ### set_element_tag
 

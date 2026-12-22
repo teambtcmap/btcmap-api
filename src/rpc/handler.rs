@@ -50,7 +50,6 @@ pub enum RpcMethod {
     GetApiKeys,
     RevokeApiKey,
     // element
-    GetElement,
     SetElementTag,
     RemoveElementTag,
     BoostElement,
@@ -498,10 +497,6 @@ pub async fn handle(
             super::auth::signout::run(&auth_token.as_ref().unwrap().0, &main_pool).await?,
         ),
         // element
-        RpcMethod::GetElement => RpcResponse::from(
-            req.id.clone(),
-            super::element::get_element::run(params(req.params)?, &main_pool).await?,
-        ),
         RpcMethod::SetElementTag => RpcResponse::from(
             req.id.clone(),
             super::set_element_tag::run(params(req.params)?, &main_pool).await?,

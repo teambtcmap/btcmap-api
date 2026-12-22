@@ -9,7 +9,6 @@ These methods are intended to be used by user-facing apps, such as the Web App, 
 - [BoostElement](#boostelement)
 - [GetArea](#getarea)
 - [GetAreaDashboard](#getareadashboard)
-- [GetElement](#getelement)
 - [GetElementIssues](#getelementissues)
 - [GetInvoice](#getinvoice)
 - [GetMostActiveUsers](#getmostactiveusers)
@@ -159,47 +158,6 @@ Gets dashboard information for a specific area.
     "recent_elements": [],
     "top_contributors": [],
     "recent_activity": []
-  },
-  "id": 1
-}
-```
-
-### GetElement
-
-Retrieves information about a specific element.
-
-**Authentication**: No authentication required
-
-### Request
-
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "get_element",
-  "params": {
-    "id": "element_id"
-  },
-  "id": 1
-}
-```
-
-### Response
-
-```json
-{
-  "jsonrpc": "2.0",
-  "result": {
-    "id": "element_id",
-    "type": "element_type",
-    "name": "Element Name",
-    "description": "Element description",
-    "tags": ["tag1", "tag2"],
-    "coordinates": {
-      "lat": 12.345,
-      "lng": 67.890
-    },
-    "created_at": "timestamp",
-    "updated_at": "timestamp"
   },
   "id": 1
 }

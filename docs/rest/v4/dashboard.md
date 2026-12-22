@@ -42,7 +42,7 @@ receive `401`, and authenticated users without a permitted role receive `403`.
   "logs": {
     "file_size_bytes": 0,
     "requests": { "d1": 0, "d7": 0, "d30": 0 },
-    "top_rpcs": [ { "method": "get_element", "count": 0 } ],
+    "top_rpcs": [ { "method": "get_area_dashboard", "count": 0 } ],
     "top_rest_api_calls": [ { "method": "GET", "path": "/v4/places", "count": 0 } ],
     "top_users": [ { "user_id": 10, "name": "Scheduler", "count": 1819 } ]
   },

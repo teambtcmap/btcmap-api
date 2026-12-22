@@ -54,7 +54,6 @@ The following RPC methods are publicly accessible and do not require any admin a
 
 | Method | Description |
 |--------|-------------|
-| `get_element` | Retrieves element details |
 | `paywall_get_add_element_comment_quote` | Gets a quote for adding an element comment |
 | `paywall_add_element_comment` | Adds a comment to an element via paywall |
 | `paywall_get_boost_element_quote` | Gets a quote for boosting an element |
