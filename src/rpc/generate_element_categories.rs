@@ -33,16 +33,10 @@ async fn generate_element_categories(
         let Ok(element) = db::main::element::queries::select_by_id(element_id, pool).await else {
             continue;
         };
-        let old_category = element.tag("category").as_str().unwrap_or_default();
+        let old_category = element.category.as_deref().unwrap_or_default();
         let new_category = element.overpass_data.generate_category();
         if old_category != new_category {
-            db::main::element::queries::set_tag(
-                element.id,
-                "category",
-                &new_category.clone().into(),
-                pool,
-            )
-            .await?;
+            db::main::element::queries::set_category(element.id, Some(new_category), pool).await?;
             changes += 1;
         }
     }
@@ -131,8 +125,8 @@ mod test {
         )
         .await?;
 
-        assert_eq!("atm", elements[0].tag("category").as_str().unwrap());
-        assert_eq!("cafe", elements[1].tag("category").as_str().unwrap());
+        assert_eq!("atm", elements[0].category.as_deref().unwrap());
+        assert_eq!("cafe", elements[1].category.as_deref().unwrap());
 
         Ok(())
     }

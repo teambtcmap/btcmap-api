@@ -324,6 +324,9 @@ pub fn set_tag(id: i64, name: &str, value: &Value, conn: &Connection) -> Result<
     if name == "icon:android" {
         return set_icon(id, value.as_str(), conn);
     }
+    if name == "category" {
+        return set_category(id, value.as_str(), conn);
+    }
     let mut patch_set = Map::new();
     patch_set.insert(name.into(), value.clone());
     patch_tags(id, &patch_set, conn)
@@ -332,6 +335,9 @@ pub fn set_tag(id: i64, name: &str, value: &Value, conn: &Connection) -> Result<
 pub fn remove_tag(element_id: i64, tag_name: &str, conn: &Connection) -> Result<Element> {
     if tag_name == "icon:android" {
         return set_icon(element_id, None, conn);
+    }
+    if tag_name == "category" {
+        return set_category(element_id, None, conn);
     }
     let sql = format!(
         r#"
@@ -359,6 +365,21 @@ pub fn set_icon(id: i64, icon: Option<&str>, conn: &Connection) -> Result<Elemen
         id = Columns::Id.as_ref(),
     );
     conn.execute(&sql, params![id, icon])?;
+    select_by_id(id, conn)
+}
+
+pub fn set_category(id: i64, category: Option<&str>, conn: &Connection) -> Result<Element> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {category} = ?2
+            WHERE {id} = ?1
+        "#,
+        table = schema::TABLE_NAME,
+        category = Columns::Category.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.execute(&sql, params![id, category])?;
     select_by_id(id, conn)
 }
 
@@ -827,6 +848,32 @@ mod test {
         let element = super::remove_tag(element.id, "icon:android", &conn)?;
         assert_eq!(None, element.icon);
         assert!(!element.legacy_tags().contains_key("icon:android"));
+        Ok(())
+    }
+
+    #[test]
+    fn set_category() -> Result<()> {
+        let conn = conn();
+        let element = super::insert(&OverpassElement::mock(1), &conn)?;
+        assert_eq!(None, element.category);
+        let element = super::set_category(element.id, Some("cafe"), &conn)?;
+        assert_eq!(Some("cafe".to_string()), element.category);
+        let element = super::set_category(element.id, None, &conn)?;
+        assert_eq!(None, element.category);
+        Ok(())
+    }
+
+    #[test]
+    fn category_tag_routes_to_category_column() -> Result<()> {
+        let conn = conn();
+        let element = super::insert(&OverpassElement::mock(1), &conn)?;
+        let element = super::set_tag(element.id, "category", &json!("cafe"), &conn)?;
+        assert_eq!(Some("cafe".to_string()), element.category);
+        assert!(!element.tags.contains_key("category"));
+        assert_eq!(Some(&json!("cafe")), element.legacy_tags().get("category"));
+        let element = super::remove_tag(element.id, "category", &conn)?;
+        assert_eq!(None, element.category);
+        assert!(!element.legacy_tags().contains_key("category"));
         Ok(())
     }
 

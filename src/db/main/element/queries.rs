@@ -150,6 +150,13 @@ pub async fn set_icon(id: i64, icon: Option<String>, pool: &Pool) -> Result<Elem
         .await?
 }
 
+pub async fn set_category(id: i64, category: Option<String>, pool: &Pool) -> Result<Element> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::set_category(id, category.as_deref(), conn))
+        .await?
+}
+
 pub async fn set_lat_lon(id: i64, lat: f64, lon: f64, pool: &Pool) -> Result<Element> {
     pool.get()
         .await?

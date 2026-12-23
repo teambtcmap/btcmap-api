@@ -160,6 +160,28 @@ mod test {
     }
 
     #[test]
+    async fn get_exposes_category_as_legacy_tag() -> Result<()> {
+        let pool = pool();
+        let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;
+        db::main::element::queries::set_category(element.id, Some("cafe".into()), &pool).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/").service(super::get)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri("/?updated_since=2020-01-01T00:00:00Z&limit=1")
+            .to_request();
+        let res: Vec<super::GetItem> = test::call_and_read_body_json(&app, req).await;
+        assert_eq!(
+            Some(&serde_json::json!("cafe")),
+            res[0].tags.as_ref().unwrap().get("category")
+        );
+        Ok(())
+    }
+
+    #[test]
     async fn get_exposes_icon_as_legacy_tag() -> Result<()> {
         let pool = pool();
         let element = db::main::element::queries::insert(OverpassElement::mock(1), &pool).await?;

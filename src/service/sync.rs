@@ -344,13 +344,8 @@ pub async fn sync_new_elements(
         res.push(event);
         let category = element.overpass_data.generate_category();
         let android_icon = element.overpass_data.generate_android_icon();
-        let element = db::main::element::queries::set_tag(
-            element.id,
-            "category",
-            &category.clone().into(),
-            pool,
-        )
-        .await?;
+        let element =
+            db::main::element::queries::set_category(element.id, Some(category), pool).await?;
         let element =
             db::main::element::queries::set_icon(element.id, Some(android_icon), pool).await?;
         service::element::generate_issues(vec![&element], pool).await?;

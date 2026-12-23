@@ -22,6 +22,7 @@ pub enum Columns {
     UpdatedAt,
     DeletedAt,
     Icon,
+    Category,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +33,7 @@ pub struct Element {
     pub osm_id: i64,
     pub tags: Map<String, Value>,
     pub icon: Option<String>,
+    pub category: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     pub created_at: OffsetDateTime,
@@ -55,6 +57,7 @@ impl Element {
                 Columns::UpdatedAt,
                 Columns::DeletedAt,
                 Columns::Icon,
+                Columns::Category,
             ]
             .iter()
             .map(AsRef::as_ref)
@@ -90,6 +93,7 @@ impl Element {
                 osm_id: row.get(Columns::OsmId.as_ref())?,
                 tags,
                 icon: row.get(Columns::Icon.as_ref())?,
+                category: row.get(Columns::Category.as_ref())?,
                 lat: row.get(Columns::Lat.as_ref())?,
                 lon: row.get(Columns::Lon.as_ref())?,
                 created_at: row.get(Columns::CreatedAt.as_ref())?,
@@ -207,13 +211,16 @@ impl Element {
         self.icon.as_deref().unwrap_or(default).to_string()
     }
 
-    /// Tags in the legacy shape where the Android icon is stored under the
-    /// `icon:android` key. Used by the v2/v3 sync endpoints now that the icon
-    /// lives in its own column.
+    /// Tags in the legacy shape where the Android icon and category live under
+    /// the `icon:android` and `category` keys. Used by the v2/v3 sync endpoints
+    /// now that they live in their own columns.
     pub fn legacy_tags(&self) -> Map<String, Value> {
         let mut tags = self.tags.clone();
         if let Some(icon) = &self.icon {
             tags.insert("icon:android".into(), Value::String(icon.clone()));
+        }
+        if let Some(category) = &self.category {
+            tags.insert("category".into(), Value::String(category.clone()));
         }
         tags
     }
@@ -468,6 +475,7 @@ mod tests {
             osm_id: 1,
             tags: Map::new(),
             icon: None,
+            category: None,
             lat: None,
             lon: None,
             created_at: OffsetDateTime::now_utc(),
@@ -488,6 +496,7 @@ mod tests {
             osm_id: 1,
             tags,
             icon: None,
+            category: None,
             lat: None,
             lon: None,
             created_at: OffsetDateTime::now_utc(),
@@ -513,6 +522,7 @@ mod tests {
             osm_id: 1,
             tags,
             icon: None,
+            category: None,
             lat: None,
             lon: None,
             created_at: OffsetDateTime::now_utc(),

@@ -574,6 +574,7 @@ mod test {
             osm_id: 1,
             tags: Map::new(),
             icon: None,
+            category: None,
             lat: Some(lat),
             lon: Some(lon),
             created_at: OffsetDateTime::UNIX_EPOCH,
