@@ -19,7 +19,8 @@ create/update/delete counts, import-origin stats, request-log stats (including
 the top RPC methods, REST calls and authenticated users over the last 24h),
 unique-IP breakdown by platform, storage usage, LND node stats, recent sync
 runs, the OSM replication sync tip and wallet snapshots. `events` counts newly
-created events over the last 1, 7 and 30 days.
+created events over the last 1, 7 and 30 days, plus the number of non-deleted
+future events currently awaiting admin approval (`pending`).
 
 This endpoint is **private**. It requires a `Bearer` token whose effective
 roles include `dashboard`, `admin` or `root`. Requests without a valid token
@@ -37,7 +38,7 @@ receive `401`, and authenticated users without a permitted role receive `403`.
     "updated": { "d1": 82, "d7": 239, "d30": 1173 },
     "deleted": { "d1": 9,  "d7": 24,  "d30": 118 }
   },
-  "events": { "d1": 3, "d7": 12, "d30": 41 },
+  "events": { "d1": 3, "d7": 12, "d30": 41, "pending": 2 },
   "imports": [ /* per-origin totals / pending / revoked */ ],
   "logs": {
     "file_size_bytes": 0,

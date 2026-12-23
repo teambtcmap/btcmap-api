@@ -505,6 +505,27 @@ pub fn select_count_since(since: OffsetDateTime, conn: &Connection) -> Result<i6
         .map_err(Into::into)
 }
 
+/// Number of non-deleted future events awaiting admin approval, matching the
+/// legacy public snapshot's upcoming-event filter. Used by the infra
+/// dashboard's pending-events counter.
+pub fn select_count_pending(now: OffsetDateTime, conn: &Connection) -> Result<i64> {
+    let sql = format!(
+        r#"
+            SELECT COUNT(*)
+            FROM {TABLE}
+            WHERE {Status} = ?1
+              AND {DeletedAt} IS NULL
+              AND julianday({StartsAt}) > julianday(?2)
+        "#,
+    );
+    conn.query_row(
+        &sql,
+        params![schema::Status::Pending, now.format(&Rfc3339)?],
+        |row| row.get(0),
+    )
+    .map_err(Into::into)
+}
+
 pub fn set_status(id: i64, status: schema::Status, conn: &Connection) -> Result<Event> {
     let sql = format!(
         r#"
@@ -1201,6 +1222,31 @@ mod test {
         assert_eq!(
             2,
             super::select_count_since(datetime!(2019-01-01 00:00 UTC), &conn)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn select_count_pending_counts_only_non_deleted_future_pending() -> Result<()> {
+        let conn = conn();
+        let insert = |name: &str, status: Status, starts_at: OffsetDateTime| {
+            super::insert_with_status(
+                None, 1.0, 1.0, name, "website", starts_at, None, status, None, None, None,
+                "other", &conn,
+            )
+        };
+        let future = datetime!(2999-01-01 0:00 UTC);
+        let past = datetime!(2020-01-01 0:00 UTC);
+        insert("pending future", Status::Pending, future)?;
+        insert("pending past", Status::Pending, past)?;
+        let deleted_pending = insert("deleted pending future", Status::Pending, future)?;
+        super::set_deleted_at(deleted_pending.id, Some(OffsetDateTime::now_utc()), &conn)?;
+        insert("live future", Status::Live, future)?;
+        insert("rejected future", Status::Rejected, future)?;
+
+        assert_eq!(
+            1,
+            super::select_count_pending(datetime!(2026-12-23 0:00 UTC), &conn)?
         );
         Ok(())
     }

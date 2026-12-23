@@ -212,6 +212,13 @@ pub async fn select_count_since(since: OffsetDateTime, pool: &Pool) -> Result<i6
         .await?
 }
 
+pub async fn select_count_pending(now: OffsetDateTime, pool: &Pool) -> Result<i64> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_count_pending(now, conn))
+        .await?
+}
+
 pub async fn set_status(id: i64, status: Status, pool: &Pool) -> Result<Event> {
     pool.get()
         .await?

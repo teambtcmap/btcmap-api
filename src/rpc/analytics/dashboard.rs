@@ -30,7 +30,7 @@ pub struct Res {
     pub finished_at: OffsetDateTime,
     pub generation_time_ms: i64,
     pub places: PlaceStats,
-    pub events: PeriodCounts,
+    pub events: EventStats,
     pub imports: Vec<ImportOriginStats>,
     pub logs: LogStats,
     pub unique_ips_24h: PlatformUniqueIps24h,
@@ -61,6 +61,15 @@ pub struct PeriodCounts {
     pub d1: i64,
     pub d7: i64,
     pub d30: i64,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct EventStats {
+    pub d1: i64,
+    pub d7: i64,
+    pub d30: i64,
+    /// Non-deleted future events awaiting admin approval.
+    pub pending: i64,
 }
 
 #[derive(Serialize)]
@@ -207,10 +216,11 @@ pub async fn run(pool: &MainPool, log_pool: &LogPool) -> Result<Res> {
                 .await?,
         },
     };
-    let events = PeriodCounts {
+    let events = EventStats {
         d1: event_queries::select_count_since(d1, pool).await?,
         d7: event_queries::select_count_since(d7, pool).await?,
         d30: event_queries::select_count_since(d30, pool).await?,
+        pending: event_queries::select_count_pending(now, pool).await?,
     };
     let imports = collect_imports(pool, d1, d7, d30).await?;
     let top_user_counts = log_request_queries::select_top_users(d1, log_pool).await?;
@@ -504,6 +514,7 @@ mod test {
         assert_eq!(0, res.events.d1);
         assert_eq!(0, res.events.d7);
         assert_eq!(0, res.events.d30);
+        assert_eq!(0, res.events.pending);
         assert!(res.imports.is_empty());
         assert_eq!(0, res.logs.requests.d1);
         assert_eq!(0, res.logs.requests.d7);
@@ -888,6 +899,61 @@ mod test {
         assert_eq!(1, res.events.d1);
         assert_eq!(1, res.events.d7);
         assert_eq!(1, res.events.d30);
+        Ok(())
+    }
+
+    #[test]
+    async fn counts_future_pending_events() -> Result<()> {
+        use crate::db::main::event::schema::Status;
+        let pool = pool();
+        let log_pool = log_pool();
+
+        let insert = |name: &'static str, status: Status, starts_at: time::OffsetDateTime| {
+            let pool = pool.clone();
+            async move {
+                crate::db::main::event::queries::insert_with_status(
+                    None,
+                    1.0,
+                    2.0,
+                    name.to_string(),
+                    "website".to_string(),
+                    starts_at,
+                    None,
+                    status,
+                    None,
+                    None,
+                    None,
+                    "other".to_string(),
+                    &pool,
+                )
+                .await
+            }
+        };
+
+        let future = time::macros::datetime!(2999-01-01 0:00 UTC);
+        let past = time::macros::datetime!(2020-01-01 0:00 UTC);
+        insert("future pending", Status::Pending, future).await?;
+        insert("past pending", Status::Pending, past).await?;
+        let deleted_pending = insert("deleted pending", Status::Pending, future).await?;
+        insert("live", Status::Live, future).await?;
+        insert("rejected", Status::Rejected, future).await?;
+
+        let deleted_pending_id = deleted_pending.id;
+        pool.get()
+            .await?
+            .interact(move |conn| {
+                conn.execute(
+                    "UPDATE event SET deleted_at = '2020-01-01T00:00:00Z' WHERE id = ?1",
+                    rusqlite::params![deleted_pending_id],
+                )
+            })
+            .await??;
+
+        let res = super::run(&pool, &log_pool).await?;
+
+        // Pending counts only future events and ignores deleted, live and
+        // rejected events.
+        assert_eq!(1, res.events.pending);
         Ok(())
     }
 

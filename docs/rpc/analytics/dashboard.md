@@ -2,7 +2,7 @@
 
 ## Description
 
-Returns a high-level analytics dashboard snapshot, including the time the report took to generate, counts of places added, updated, and deleted over the last 1, 7, and 30 days (from the `element_event` log), counts of newly created events over the same windows, counts of imported places grouped by import origin over the same windows (from the `place_submission` table), log database stats (file size, number of logged requests, the 10 most-called RPC methods, and the 10 most-called REST API endpoints over the last 24 hours), the number of unique client IP addresses seen in the last 24 hours bucketed by platform (Web, Android, iOS, Other-humans, Bots) detected from the request's `User-Agent` header, disk usage stats for the host's real block devices, on-chain and Lightning channel balances probed from the LND node, the 10 most recent OSM sync runs recorded in the `sync` log table, and the BTC Map spending, donations, and treasury on-chain wallet balances derived from the xpubs configured in the `conf` table.
+Returns a high-level analytics dashboard snapshot, including the time the report took to generate, counts of places added, updated, and deleted over the last 1, 7, and 30 days (from the `element_event` log), counts of newly created events over the same windows and the number of pending events awaiting approval, counts of imported places grouped by import origin over the same windows (from the `place_submission` table), log database stats (file size, number of logged requests, the 10 most-called RPC methods, and the 10 most-called REST API endpoints over the last 24 hours), the number of unique client IP addresses seen in the last 24 hours bucketed by platform (Web, Android, iOS, Other-humans, Bots) detected from the request's `User-Agent` header, disk usage stats for the host's real block devices, on-chain and Lightning channel balances probed from the LND node, the 10 most recent OSM sync runs recorded in the `sync` log table, and the BTC Map spending, donations, and treasury on-chain wallet balances derived from the xpubs configured in the `conf` table.
 
 ## Params
 
@@ -37,7 +37,8 @@ Returns a high-level analytics dashboard snapshot, including the time the report
   "events": {
     "d1": 3,
     "d7": 12,
-    "d30": 41
+    "d30": 41,
+    "pending": 2
   },
   "imports": [
     {
@@ -208,6 +209,8 @@ Returns a high-level analytics dashboard snapshot, including the time the report
 - `places.added.d1` / `d7` / `d30`: Number of `create` events recorded in the last 1, 7, and 30 days
 - `places.updated.d1` / `d7` / `d30`: Number of `update` events recorded in the last 1, 7, and 30 days
 - `places.deleted.d1` / `d7` / `d30`: Number of `delete` events recorded in the last 1, 7, and 30 days
+- `events.d1` / `d7` / `d30`: Number of events created in the last 1, 7, and 30 days, regardless of status
+- `events.pending`: Number of non-deleted future events currently awaiting admin approval (`status = 'pending'` and `starts_at` in the future)
 - `imports`: Imported places grouped by `origin` (e.g. `square`, `coinos`, `btcpayserver`), ordered alphabetically by `origin`. Only origins that had at least one submission created within the largest window (`d30`) are included. Each entry contains:
   - `origin`: Name of the import origin (matches `place_submission.origin`)
   - `total.d1` / `d7` / `d30`: Number of submissions created in the last 1, 7, and 30 days, regardless of state
