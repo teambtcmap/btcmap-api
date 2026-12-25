@@ -98,6 +98,30 @@ pub fn select_open_and_not_revoked_by_origin(
         .map_err(Into::into)
 }
 
+pub fn select_by_submitted_by(
+    submitted_by: i64,
+    conn: &Connection,
+) -> Result<Vec<PlaceSubmission>> {
+    let sql = format!(
+        r#"
+            SELECT {projection}
+            FROM {table}
+            WHERE {submitted_by} = ?1 AND {deleted_at} IS NULL
+            ORDER BY {updated_at} DESC, {id} DESC
+        "#,
+        projection = PlaceSubmission::projection(),
+        table = schema::TABLE_NAME,
+        submitted_by = Columns::SubmittedBy.as_ref(),
+        deleted_at = Columns::DeletedAt.as_ref(),
+        updated_at = Columns::UpdatedAt.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.prepare(&sql)?
+        .query_map(params![submitted_by], PlaceSubmission::mapper())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
 pub fn select_origin_counts_since(
     since: OffsetDateTime,
     conn: &Connection,
@@ -533,6 +557,51 @@ mod test {
             updated.updated_at > submission.updated_at,
             "changing submitted_by must bump updated_at for sync clients"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn select_by_submitted_by_returns_only_that_users_undeleted_rows() -> Result<()> {
+        let conn = conn();
+        let insert = |submitted_by: Option<i64>, name: &str| -> Result<i64> {
+            let args = InsertArgs {
+                origin: "user".to_string(),
+                external_id: name.to_string(),
+                lat: 1.0,
+                lon: 2.0,
+                category: "cafe".to_string(),
+                name: name.to_string(),
+                extra_fields: Map::new(),
+                submitted_by,
+            };
+            Ok(super::insert(&args, &conn)?.id)
+        };
+
+        let open = insert(Some(7), "open")?;
+        let closed = insert(Some(7), "closed")?;
+        let revoked = insert(Some(7), "revoked")?;
+        let deleted = insert(Some(7), "deleted")?;
+        insert(Some(8), "other")?;
+        insert(None, "unattributed")?;
+
+        super::set_closed_at(closed, Some(datetime!(2024-06-01 00:00 UTC)), &conn)?;
+        super::set_revoked(revoked, true, &conn)?;
+        conn.execute(
+            "UPDATE place_submission SET deleted_at = '2024-06-01T00:00:00Z' WHERE id = ?1",
+            rusqlite::params![deleted],
+        )?;
+
+        super::set_updated_at(open, datetime!(2024-01-01 00:00 UTC), &conn)?;
+        super::set_updated_at(revoked, datetime!(2024-02-01 00:00 UTC), &conn)?;
+        super::set_updated_at(closed, datetime!(2024-03-01 00:00 UTC), &conn)?;
+
+        let res = super::select_by_submitted_by(7, &conn)?;
+        let ids: Vec<i64> = res.iter().map(|it| it.id).collect();
+        assert_eq!(vec![closed, revoked, open], ids);
+        assert!(res[0].closed_at.is_some());
+        assert!(res[1].revoked);
+        assert!(res[2].closed_at.is_none());
+
         Ok(())
     }
 

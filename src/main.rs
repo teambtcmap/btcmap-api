@@ -314,6 +314,7 @@ async fn main() -> Result<()> {
                             .service(rest::v4::events::get_me)
                             .service(rest::v4::notes::get_me)
                             .service(rest::v4::place_comments::get_me)
+                            .service(rest::v4::place_submissions::get_me)
                             .service(rest::v4::users::create_token),
                     ),
             )

@@ -107,6 +107,20 @@ pub async fn get(args: Query<Args>, pool: Data<MainPool>) -> RestResult<Vec<Item
     .map_err(|_| RestApiError::database())?;
     Ok(Json(items.into_iter().map(Into::into).collect()))
 }
+/// `GET /v4/users/me/place-submissions`
+///
+/// Lists every non-deleted place submission created by the authenticated
+/// user, newest first, across all review states (open, closed and revoked),
+/// so they can track review status. Requires a Bearer token.
+#[get("/me/place-submissions")]
+pub async fn get_me(auth: Auth, pool: Data<MainPool>) -> RestResult<Vec<Item>> {
+    let user = auth.user.ok_or_else(RestApiError::unauthorized)?;
+    let items = db::main::place_submission::queries::select_by_submitted_by(user.id, &pool)
+        .await
+        .map_err(|_| RestApiError::database())?;
+    Ok(Json(items.into_iter().map(Into::into).collect()))
+}
+
 #[derive(Deserialize, ts_rs::TS)]
 #[ts(export, rename = "PostPlaceSubmissionArgs")]
 pub struct PostArgs {
@@ -390,6 +404,89 @@ mod test {
         )
         .await?;
         Ok((user.id, secret))
+    }
+
+    #[test]
+    async fn get_me_requires_auth() -> Result<()> {
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool()))
+                .service(scope("/users").service(super::get_me)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri("/users/me/place-submissions")
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        Ok(())
+    }
+
+    #[test]
+    async fn get_me_returns_only_own_submissions_across_all_states() -> Result<()> {
+        let pool = pool();
+        let (user_id, secret) = seed_user_with_token(&pool).await?;
+        let other = db::main::user::queries::insert("other", "", &pool).await?;
+
+        let insert = |submitted_by: Option<i64>, name: &str| {
+            let pool = pool.clone();
+            let args = InsertArgs {
+                origin: "user".to_string(),
+                external_id: name.to_string(),
+                lat: 1.0,
+                lon: 2.0,
+                category: "cafe".to_string(),
+                name: name.to_string(),
+                extra_fields: Map::new(),
+                submitted_by,
+            };
+            async move { db::main::place_submission::queries::insert(args, &pool).await }
+        };
+
+        let open = insert(Some(user_id), "open").await?;
+        let closed = insert(Some(user_id), "closed").await?;
+        let revoked = insert(Some(user_id), "revoked").await?;
+        insert(Some(other.id), "other").await?;
+        insert(None, "unattributed").await?;
+
+        db::main::place_submission::queries::set_closed_at(
+            closed.id,
+            Some(time::OffsetDateTime::now_utc()),
+            &pool,
+        )
+        .await?;
+        db::main::place_submission::queries::set_revoked(revoked.id, true, &pool).await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(pool))
+                .service(scope("/users").service(super::get_me)),
+        )
+        .await;
+        let req = TestRequest::get()
+            .uri("/users/me/place-submissions")
+            .insert_header((header::AUTHORIZATION, format!("Bearer {secret}")))
+            .to_request();
+        let res: Vec<serde_json::Value> = test::call_and_read_body_json(&app, req).await;
+
+        let mut ids: Vec<i64> = res.iter().map(|it| it["id"].as_i64().unwrap()).collect();
+        ids.sort();
+        let mut expected = vec![open.id, closed.id, revoked.id];
+        expected.sort();
+        assert_eq!(expected, ids);
+        assert!(res
+            .iter()
+            .all(|it| it["submitted_by"].as_i64() == Some(user_id)));
+        assert!(res
+            .iter()
+            .find(|it| it["id"].as_i64() == Some(closed.id))
+            .is_some_and(|it| !it["closed_at"].is_null()));
+        assert!(res
+            .iter()
+            .find(|it| it["id"].as_i64() == Some(revoked.id))
+            .is_some_and(|it| it["revoked"].as_bool() == Some(true)));
+
+        Ok(())
     }
 
     #[test]

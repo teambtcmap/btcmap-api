@@ -7,6 +7,7 @@ Submissions produced by external import sources (e.g. `square`, `coinos`) flow t
 ## Available Endpoints
 
 - [Get Open Place Submissions](#get-open-place-submissions)
+- [Get My Place Submissions](#get-my-place-submissions)
 - [Submit a Place](#submit-a-place)
 
 ## Get Open Place Submissions
@@ -98,6 +99,38 @@ curl --request GET 'https://api.btcmap.org/v4/place-submissions?source=does_not_
 ```
 
 Returns `[]` when the source is unknown or has no open submissions.
+
+## Get My Place Submissions
+
+```bash
+curl 'https://api.btcmap.org/v4/users/me/place-submissions' \
+  --header 'Authorization: Bearer <token>'
+```
+
+Lists every non-deleted place submission created by the authenticated user,
+newest first, across all review states — including closed and revoked ones —
+so they can track the outcome of submissions made through
+[Submit a Place](#submit-a-place). Requires a Bearer token.
+
+#### Response
+
+Returns an array of place submission objects with the same fields as
+[Get Open Place Submissions](#get-open-place-submissions). Unlike the public
+list, closed and revoked submissions are included; check `closed_at`,
+`revoked` and `deleted_at` for their state.
+
+| Status | Description |
+|--------|-------------|
+| `200`  | Success - Returns the caller's submissions (possibly empty). |
+| `401`  | Missing or invalid Bearer token. |
+| `500`  | Internal Server Error - Database error. |
+
+#### Example
+
+```bash
+curl --request GET 'https://api.btcmap.org/v4/users/me/place-submissions' \
+  --header "Authorization: Bearer $ACCESS_TOKEN" | jq
+```
 
 ## Submit a Place
 
