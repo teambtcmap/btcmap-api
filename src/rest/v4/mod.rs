@@ -25,6 +25,7 @@ pub mod place_history;
 pub mod place_images;
 pub mod place_issues;
 pub mod place_reports;
+pub mod place_submission_comments;
 pub mod place_submissions;
 pub mod places;
 pub mod search;

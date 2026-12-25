@@ -188,6 +188,15 @@ CREATE TABLE place_report(
     closed_at TEXT,
     deleted_at TEXT
 ) STRICT;
+CREATE TABLE place_submission_comment(
+    id INTEGER PRIMARY KEY NOT NULL,
+    place_submission_id INTEGER NOT NULL REFERENCES place_submission(id),
+    user_id INTEGER NOT NULL REFERENCES "user"(id),
+    comment TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
+    deleted_at TEXT
+) STRICT;
 CREATE TABLE note(
     id INTEGER PRIMARY KEY NOT NULL,
     user_id INTEGER NOT NULL REFERENCES "user"(id),
@@ -326,6 +335,10 @@ CREATE TRIGGER place_report_updated_at UPDATE OF place_id, origin_id, type, extr
 BEGIN
     UPDATE place_report SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
+CREATE TRIGGER place_submission_comment_updated_at UPDATE OF place_submission_id, user_id, comment, created_at, deleted_at ON place_submission_comment
+BEGIN
+    UPDATE place_submission_comment SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
+END;
 CREATE TRIGGER element_updated_at UPDATE OF overpass_data, osm_type, osm_id, tags, icon, category, lat, lon, created_at, deleted_at ON element
 BEGIN
     UPDATE element SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
@@ -376,6 +389,9 @@ CREATE INDEX idx_area_bbox_east ON area(bbox_east);
 CREATE INDEX idx_area_bbox_north ON area(bbox_north);
 CREATE UNIQUE INDEX place_submission_origin_external_id ON place_submission(origin, external_id);
 CREATE INDEX place_report_place_id ON place_report(place_id);
+CREATE INDEX place_submission_comment_place_submission_id ON place_submission_comment(place_submission_id);
+CREATE INDEX place_submission_comment_user_id ON place_submission_comment(user_id);
+CREATE INDEX place_submission_comment_updated_at ON place_submission_comment(updated_at);
 CREATE INDEX element_lat_lon ON element(lat, lon);
 CREATE INDEX place_submission_lat_lon ON place_submission(lat, lon);
 CREATE INDEX element_deleted_at ON element(deleted_at);

@@ -229,6 +229,10 @@ async fn main() -> Result<()> {
                     )
                     .service(
                         scope("place-submissions")
+                            .service(rest::v4::place_submission_comments::get)
+                            .service(rest::v4::place_submission_comments::post)
+                            .service(rest::v4::place_submission_comments::patch)
+                            .service(rest::v4::place_submission_comments::delete)
                             .service(rest::v4::place_submissions::get)
                             .service(rest::v4::place_submissions::post)
                             .service(rest::v4::place_submissions::patch),

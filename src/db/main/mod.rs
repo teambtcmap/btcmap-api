@@ -27,6 +27,7 @@ pub mod osm_user;
 pub mod place_import_origin;
 pub mod place_report;
 pub mod place_submission;
+pub mod place_submission_comment;
 pub mod report;
 pub mod user;
 pub mod wallet;

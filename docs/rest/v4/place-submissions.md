@@ -10,6 +10,10 @@ Submissions produced by external import sources (e.g. `square`, `coinos`) flow t
 - [Get My Place Submissions](#get-my-place-submissions)
 - [Submit a Place](#submit-a-place)
 - [Edit a Place Submission](#edit-a-place-submission)
+- [List Place Submission Comments](#list-place-submission-comments)
+- [Add a Place Submission Comment](#add-a-place-submission-comment)
+- [Edit a Place Submission Comment](#edit-a-place-submission-comment)
+- [Delete a Place Submission Comment](#delete-a-place-submission-comment)
 
 ## Get Place Submissions
 
@@ -271,3 +275,124 @@ At least one field must be supplied.
 | 403    | Caller is not an admin or root.                               |
 | 404    | Submission not found.                                         |
 | 500    | Database error. Contact the BTC Map team if this persists.    |
+
+## List Place Submission Comments
+
+```bash
+curl 'https://api.btcmap.org/v4/place-submissions/18108/comments'
+```
+
+Returns all non-deleted comments attached to a place submission, ordered oldest
+first. Public endpoint; no authentication is required.
+
+#### Response
+
+```json
+[
+  {
+    "id": 1,
+    "place_submission_id": 18108,
+    "user_id": 7,
+    "text": "I verified this address on the map.",
+    "created_at": "2026-08-25T02:30:00.000Z",
+    "updated_at": "2026-08-25T02:30:00.000Z"
+  }
+]
+```
+
+| Field                  | Type              | Description                                              |
+|------------------------|-------------------|----------------------------------------------------------|
+| `id`                   | Number            | Unique identifier of the comment.                        |
+| `place_submission_id`  | Number            | `id` of the submission the comment belongs to.           |
+| `user_id`              | Number            | `id` of the authenticated user who wrote the comment.    |
+| `text`                 | String            | Comment body.                                            |
+| `created_at`           | ISO 8601 datetime | When the comment was created.                            |
+| `updated_at`           | ISO 8601 datetime | When the comment was last updated.                       |
+| `deleted_at`           | ISO 8601 datetime | Present only when a soft-deleted comment is returned.    |
+
+#### Error Responses
+
+| Status | Meaning                                                    |
+|--------|------------------------------------------------------------|
+| `404`  | The place submission does not exist.                       |
+| `500`  | Database error. Contact the BTC Map team if this persists. |
+
+## Add a Place Submission Comment
+
+```bash
+curl --request POST \
+     --url 'https://api.btcmap.org/v4/place-submissions/18108/comments' \
+     --header "Authorization: Bearer $ACCESS_TOKEN" \
+     --header 'Content-Type: application/json' \
+     --data '{"comment": "I verified this address on the map."}'
+```
+
+Adds a comment to a place submission and returns the created comment with the
+same fields as [List Place Submission Comments](#list-place-submission-comments).
+Requires a Bearer token; every authenticated user may comment regardless of
+role. Comments are attributed to the caller via `user_id`.
+
+#### Request Body
+
+| Field     | Type   | Required | Description                                       |
+|-----------|--------|----------|---------------------------------------------------|
+| `comment` | String | Yes      | Comment text. Cannot be empty or exceed 2000 characters. |
+
+#### Error Responses
+
+| Status | Meaning                                                        |
+|--------|----------------------------------------------------------------|
+| `400`  | Comment is empty or too long.                                  |
+| `401`  | Missing or invalid Bearer token.                               |
+| `404`  | The place submission does not exist.                           |
+| `500`  | Database error. Contact the BTC Map team if this persists.    |
+
+## Edit a Place Submission Comment
+
+```bash
+curl --request PATCH \
+     --url 'https://api.btcmap.org/v4/place-submissions/18108/comments/1' \
+     --header "Authorization: Bearer $ACCESS_TOKEN" \
+     --header 'Content-Type: application/json' \
+     --data '{"comment": "Updated comment."}'
+```
+
+Edits the caller's own comment and returns the updated comment. Requires a
+Bearer token for the comment's author.
+
+#### Request Body
+
+| Field     | Type   | Required | Description                                  |
+|-----------|--------|----------|----------------------------------------------|
+| `comment` | String | Yes      | Replacement comment text. Cannot be empty or exceed 2000 characters. |
+
+#### Error Responses
+
+| Status | Meaning                                                              |
+|--------|----------------------------------------------------------------------|
+| `400`  | Comment is empty or too long.                                        |
+| `401`  | Missing or invalid Bearer token.                                     |
+| `404`  | Submission/comment not found, comment is deleted, or not authored by caller. |
+| `500`  | Database error. Contact the BTC Map team if this persists.          |
+
+## Delete a Place Submission Comment
+
+```bash
+curl --request DELETE \
+     --url 'https://api.btcmap.org/v4/place-submissions/18108/comments/1' \
+     --header "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+Soft-deletes a comment and returns it with `deleted_at` set. The author may
+delete their own comment; `admin`, `root` and `area_manager` users may moderate
+comments authored by others, provided the submission falls inside their
+geofence when one is set.
+
+#### Error Responses
+
+| Status | Meaning                                                              |
+|--------|----------------------------------------------------------------------|
+| `401`  | Missing or invalid Bearer token.                                     |
+| `403`  | Moderator is outside their geofence.                                 |
+| `404`  | Submission/comment not found, already deleted, or belongs to another user and the caller is not a moderator. |
+| `500`  | Database error. Contact the BTC Map team if this persists.          |

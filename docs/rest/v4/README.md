@@ -12,7 +12,7 @@ The latest and recommended version of the BTCMap API, offering improved performa
 - **[Place Images](place-images.md)** - Fetch photos attached to a place, upload new place photos as a signed-in user, list your own uploads, and delete them; admins and roots can list the most recent uploads across all places.
 - **[Place Issues](place-issues.md)** - Fetch issues for places within an area.
 - **[Place Reports](place-reports.md)** - File a report against an existing place as the `user` origin.
-- **[Place Submissions](place-submissions.md)** - Fetch place submissions (from external import sources like Square or CoinOS, or signed-in users), optionally filtered by source, creation window, revoked state or area, submit new places as the `user` origin, and edit submissions as an admin or root.
+- **[Place Submissions](place-submissions.md)** - Fetch place submissions (from external import sources like Square or CoinOS, or signed-in users), optionally filtered by source, creation window, revoked state or area, submit new places as the `user` origin, edit submissions as an admin or root, and add, edit or remove comments on submissions.
 - **[Notes](notes.md)** - Drop free-form notes at a coordinate as a signed-in user, keep them private or public, and search public notes around a point.
 - **[Events](events.md)** - Fetch events, submit new ones as a signed-in user, edit them as an event manager, admin or root, revoke your own pending submissions, track the status of your submissions, and review them.
 - **[Activity](activity.md)** - Fetch a merged feed of place activity, optionally scoped to areas and/or places, and human-readable OSM tag edit history for an area's places (see also per-place history under [Places](places.md#fetch-place-history)).
