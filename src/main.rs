@@ -229,8 +229,9 @@ async fn main() -> Result<()> {
                     )
                     .service(
                         scope("place-submissions")
+                            .service(rest::v4::place_submissions::get)
                             .service(rest::v4::place_submissions::post)
-                            .service(rest::v4::place_submissions::get),
+                            .service(rest::v4::place_submissions::patch),
                     )
                     .service(scope("place-reports").service(rest::v4::place_reports::post))
                     .service(scope("place-images").service(rest::v4::place_images::get_recent))

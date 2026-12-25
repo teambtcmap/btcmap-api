@@ -36,6 +36,8 @@ You can use this method to look up the previously submitted data.
     "website": "https://satoshi.pub"
   },
   "revoked": true,
+  "revocation_processed": false,
+  "osm_id": "node:333",
   "submitted_by": 7
 }
 ```

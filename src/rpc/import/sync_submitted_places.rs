@@ -405,6 +405,8 @@ mod test {
                 .collect(),
             ticket_url: None,
             revoked: false,
+            revocation_processed: false,
+            osm_id: None,
             submitted_by: None,
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,

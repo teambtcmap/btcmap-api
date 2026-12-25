@@ -7,6 +7,7 @@ use crate::db::main::MainPool;
 use crate::rest::auth::Auth;
 use crate::rest::error::RestApiError;
 use crate::rest::error::RestResult;
+use crate::rest::v4::point_in_geometries;
 use crate::rest::v4::Nullable;
 use crate::service::timezone;
 use crate::service::timezone::EventTime;
@@ -21,10 +22,6 @@ use actix_web::web::Json;
 use actix_web::web::Path;
 use actix_web::web::Query;
 use actix_web::HttpResponse;
-use geo::Contains;
-use geo::LineString;
-use geo::MultiPolygon;
-use geo::Polygon;
 use geojson::Geometry as GeoJsonGeometry;
 use serde::Deserialize;
 use serde::Serialize;
@@ -412,7 +409,7 @@ pub async fn get_by_area(
             if !statuses.contains(&event.status) {
                 return false;
             }
-            event_point_in_geometries(event.lon, event.lat, &geometries)
+            point_in_geometries(event.lon, event.lat, &geometries)
         })
         .collect();
 
@@ -836,45 +833,6 @@ pub async fn get_me(auth: Auth, pool: Data<MainPool>) -> RestResult<Vec<Item>> {
         .await
         .map_err(|_| RestApiError::database())?;
     Ok(Json(attach_authors(events, false, &pool).await?))
-}
-
-/// Cheap two-stage membership check: assume the candidate point is outside
-/// the area unless at least one of the area's geometries reports it as
-/// contained. The bbox pre-filter has already discarded obvious misses; this
-/// loop only runs on the survivors.
-pub(crate) fn event_point_in_geometries(
-    lon: f64,
-    lat: f64,
-    geometries: &[GeoJsonGeometry],
-) -> bool {
-    if geometries.is_empty() {
-        return false;
-    }
-    let coord = geo::coord!(x: lon, y: lat);
-    for geometry in geometries {
-        match &geometry.value {
-            geojson::GeometryValue::MultiPolygon { .. } => {
-                let multi_poly: MultiPolygon = (&geometry.value).try_into().unwrap();
-                if multi_poly.contains(&coord) {
-                    return true;
-                }
-            }
-            geojson::GeometryValue::Polygon { .. } => {
-                let poly: Polygon = (&geometry.value).try_into().unwrap();
-                if poly.contains(&coord) {
-                    return true;
-                }
-            }
-            geojson::GeometryValue::LineString { .. } => {
-                let line_string: LineString = (&geometry.value).try_into().unwrap();
-                if line_string.contains(&coord) {
-                    return true;
-                }
-            }
-            _ => continue,
-        }
-    }
-    false
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use crate::{
     db::main::place_submission::{
         blocking_queries,
-        blocking_queries::InsertArgs,
+        blocking_queries::{InsertArgs, UpdateArgs},
         schema::{OriginSubmissionCounts, PlaceSubmission},
     },
     Result,
@@ -17,6 +17,13 @@ pub async fn insert(args: InsertArgs, pool: &Pool) -> Result<PlaceSubmission> {
         .await?
 }
 
+pub async fn update(id: i64, args: UpdateArgs, pool: &Pool) -> Result<PlaceSubmission> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::update(id, &args, conn))
+        .await?
+}
+
 pub async fn select_open_and_not_revoked(pool: &Pool) -> Result<Vec<PlaceSubmission>> {
     pool.get()
         .await?
@@ -24,14 +31,16 @@ pub async fn select_open_and_not_revoked(pool: &Pool) -> Result<Vec<PlaceSubmiss
         .await?
 }
 
-pub async fn select_open_and_not_revoked_by_origin(
-    origin: String,
+pub async fn select_all(
+    origin: Option<String>,
+    created_since: Option<OffsetDateTime>,
+    revoked: Option<bool>,
     pool: &Pool,
 ) -> Result<Vec<PlaceSubmission>> {
     pool.get()
         .await?
         .interact(move |conn| {
-            blocking_queries::select_open_and_not_revoked_by_origin(&origin, conn)
+            blocking_queries::select_all(origin.as_deref(), created_since, revoked, conn)
         })
         .await?
 }
@@ -43,6 +52,30 @@ pub async fn select_by_submitted_by(
     pool.get()
         .await?
         .interact(move |conn| blocking_queries::select_by_submitted_by(submitted_by, conn))
+        .await?
+}
+
+#[cfg(test)]
+pub async fn set_created_at(
+    id: i64,
+    created_at: OffsetDateTime,
+    pool: &Pool,
+) -> Result<PlaceSubmission> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::set_created_at(id, created_at, conn))
+        .await?
+}
+
+#[cfg(test)]
+pub async fn set_deleted_at(
+    id: i64,
+    deleted_at: Option<OffsetDateTime>,
+    pool: &Pool,
+) -> Result<PlaceSubmission> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::set_deleted_at(id, deleted_at, conn))
         .await?
 }
 

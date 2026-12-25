@@ -25,6 +25,9 @@ pub struct Res {
     pub name: String,
     pub extra_fields: JsonObject,
     pub revoked: bool,
+    pub revocation_processed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub osm_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submitted_by: Option<i64>,
 }
@@ -61,6 +64,8 @@ pub async fn run(params: Params, roles: &[Role], token: &AccessToken, pool: &Poo
         name: submission.name,
         extra_fields: submission.extra_fields,
         revoked: submission.revoked,
+        revocation_processed: submission.revocation_processed,
+        osm_id: submission.osm_id,
         submitted_by: submission.submitted_by,
     })
 }

@@ -6,9 +6,8 @@ use crate::db::main::MainPool;
 use crate::rest::auth::Auth;
 use crate::rest::error::RestResult as Res;
 use crate::rest::error::{RestApiError, RestApiErrorCode};
-use crate::rest::v4::events::{
-    event_point_in_geometries, resolve_authors, with_author, Item as EventItem,
-};
+use crate::rest::v4::events::{resolve_authors, with_author, Item as EventItem};
+use crate::rest::v4::point_in_geometries;
 use crate::rest::v4::top_editors::{
     extract_tip_url, far_future, parse_date, validate_limit, TopEditor, EXCLUDED_USER_IDS,
 };
@@ -376,7 +375,7 @@ async fn upcoming_events_by_area(
         let geometries = area.geo_json_geometries().unwrap_or_default();
         let events: Vec<EventItem> = candidates
             .iter()
-            .filter(|event| event_point_in_geometries(event.lon, event.lat, &geometries))
+            .filter(|event| point_in_geometries(event.lon, event.lat, &geometries))
             .map(|event| with_author(event, false, &authors))
             .collect();
         if !events.is_empty() {

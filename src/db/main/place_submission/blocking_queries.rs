@@ -16,6 +16,20 @@ pub struct InsertArgs {
     pub submitted_by: Option<i64>,
 }
 
+pub struct UpdateArgs {
+    pub lat: f64,
+    pub lon: f64,
+    pub category: String,
+    pub name: String,
+    pub extra_fields: Map<String, Value>,
+    pub ticket_url: Option<String>,
+    pub revoked: bool,
+    pub revocation_processed: bool,
+    pub osm_id: Option<String>,
+    pub closed_at: Option<OffsetDateTime>,
+    pub deleted_at: Option<OffsetDateTime>,
+}
+
 pub fn insert(args: &InsertArgs, conn: &Connection) -> Result<PlaceSubmission> {
     let sql = format!(
         r#"
@@ -52,6 +66,62 @@ pub fn insert(args: &InsertArgs, conn: &Connection) -> Result<PlaceSubmission> {
     .map_err(Into::into)
 }
 
+pub fn update(id: i64, args: &UpdateArgs, conn: &Connection) -> Result<PlaceSubmission> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {lat} = :lat,
+                {lon} = :lon,
+                {category} = :category,
+                {name} = :name,
+                {extra_fields} = json(:extra_fields),
+                {ticket_url} = :ticket_url,
+                {revoked} = :revoked,
+                {revocation_processed} = :revocation_processed,
+                {osm_id} = :osm_id,
+                {closed_at} = :closed_at,
+                {deleted_at} = :deleted_at
+            WHERE {id} = :id
+            RETURNING {projection}
+        "#,
+        table = schema::TABLE_NAME,
+        lat = Columns::Lat.as_ref(),
+        lon = Columns::Lon.as_ref(),
+        category = Columns::Category.as_ref(),
+        name = Columns::Name.as_ref(),
+        extra_fields = Columns::ExtraFields.as_ref(),
+        ticket_url = Columns::TicketUrl.as_ref(),
+        revoked = Columns::Revoked.as_ref(),
+        revocation_processed = Columns::RevocationProcessed.as_ref(),
+        osm_id = Columns::OsmId.as_ref(),
+        closed_at = Columns::ClosedAt.as_ref(),
+        deleted_at = Columns::DeletedAt.as_ref(),
+        id = Columns::Id.as_ref(),
+        projection = PlaceSubmission::projection(),
+    );
+    let closed_at = args.closed_at.map(|it| it.format(&Rfc3339)).transpose()?;
+    let deleted_at = args.deleted_at.map(|it| it.format(&Rfc3339)).transpose()?;
+    conn.query_row(
+        &sql,
+        named_params! {
+            ":id": id,
+            ":lat": args.lat,
+            ":lon": args.lon,
+            ":category": &args.category,
+            ":name": &args.name,
+            ":extra_fields": serde_json::to_string(&args.extra_fields)?,
+            ":ticket_url": &args.ticket_url,
+            ":revoked": args.revoked,
+            ":revocation_processed": args.revocation_processed,
+            ":osm_id": &args.osm_id,
+            ":closed_at": closed_at,
+            ":deleted_at": deleted_at,
+        },
+        PlaceSubmission::mapper(),
+    )
+    .map_err(Into::into)
+}
+
 pub fn select_open_and_not_revoked(conn: &Connection) -> Result<Vec<PlaceSubmission>> {
     let sql = format!(
         r#"
@@ -73,27 +143,35 @@ pub fn select_open_and_not_revoked(conn: &Connection) -> Result<Vec<PlaceSubmiss
         .map_err(Into::into)
 }
 
-pub fn select_open_and_not_revoked_by_origin(
-    origin: &str,
+pub fn select_all(
+    origin: Option<&str>,
+    created_since: Option<OffsetDateTime>,
+    revoked: Option<bool>,
     conn: &Connection,
 ) -> Result<Vec<PlaceSubmission>> {
     let sql = format!(
         r#"
             SELECT {projection}
             FROM {table}
-            WHERE {closed_at} IS NULL AND {revoked} = 0 AND {origin} = ?1
+            WHERE (?1 IS NULL OR {origin} = ?1)
+              AND (?2 IS NULL OR julianday({created_at}) >= julianday(?2))
+              AND (?3 IS NULL OR {revoked} = ?3)
             ORDER BY {updated_at} DESC, {id} DESC
         "#,
         projection = PlaceSubmission::projection(),
         table = schema::TABLE_NAME,
-        closed_at = Columns::ClosedAt.as_ref(),
-        revoked = Columns::Revoked.as_ref(),
         origin = Columns::Origin.as_ref(),
+        created_at = Columns::CreatedAt.as_ref(),
+        revoked = Columns::Revoked.as_ref(),
         updated_at = Columns::UpdatedAt.as_ref(),
         id = Columns::Id.as_ref(),
     );
+    let created_since = created_since.map(|it| it.format(&Rfc3339)).transpose()?;
     conn.prepare(&sql)?
-        .query_map(params![origin], PlaceSubmission::mapper())?
+        .query_map(
+            params![origin, created_since, revoked],
+            PlaceSubmission::mapper(),
+        )?
         .collect::<Result<Vec<_>, _>>()
         .map_err(Into::into)
 }
@@ -264,6 +342,49 @@ pub fn set_ticket_url(id: i64, ticket_url: String, conn: &Connection) -> Result<
         id = Columns::Id.as_ref(),
     );
     conn.execute(&sql, params![id, ticket_url])?;
+    select_by_id(id, conn)
+}
+
+#[cfg(test)]
+pub fn set_created_at(
+    id: i64,
+    created_at: time::OffsetDateTime,
+    conn: &Connection,
+) -> Result<PlaceSubmission> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {created_at} = ?2
+            WHERE {id} = ?1
+        "#,
+        table = schema::TABLE_NAME,
+        created_at = Columns::CreatedAt.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.execute(&sql, params![id, created_at.format(&Rfc3339)?])?;
+    select_by_id(id, conn)
+}
+
+#[cfg(test)]
+pub fn set_deleted_at(
+    id: i64,
+    deleted_at: Option<time::OffsetDateTime>,
+    conn: &Connection,
+) -> Result<PlaceSubmission> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {deleted_at} = ?2
+            WHERE {id} = ?1
+        "#,
+        table = schema::TABLE_NAME,
+        deleted_at = Columns::DeletedAt.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.execute(
+        &sql,
+        params![id, deleted_at.map(|it| it.format(&Rfc3339)).transpose()?],
+    )?;
     select_by_id(id, conn)
 }
 

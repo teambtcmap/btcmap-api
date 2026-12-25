@@ -6,23 +6,29 @@ Submissions produced by external import sources (e.g. `square`, `coinos`) flow t
 
 ## Available Endpoints
 
-- [Get Open Place Submissions](#get-open-place-submissions)
+- [Get Place Submissions](#get-place-submissions)
 - [Get My Place Submissions](#get-my-place-submissions)
 - [Submit a Place](#submit-a-place)
+- [Edit a Place Submission](#edit-a-place-submission)
 
-## Get Open Place Submissions
+## Get Place Submissions
 
 ```bash
 curl 'https://api.btcmap.org/v4/place-submissions'
 ```
 
-Returns the list of place submissions that are not closed and not revoked, ordered by `updated_at` (newest first) and then by `id` (descending). Use this endpoint to inspect both REST and RPC submissions — there is no filter to distinguish between them.
+Returns all place submissions, including open, closed, revoked and soft-deleted rows, ordered by `updated_at` (newest first) and then by `id` (descending). Use this endpoint to inspect both REST and RPC submissions — there is no filter to distinguish between them.
 
 #### Query Parameters
 
-| Parameter | Type   | Example   | Default | Description                                       |
-|-----------|--------|-----------|---------|---------------------------------------------------|
-| `source`  | String | `square`  | -       | Optional. Filter by `origin` (e.g. `square`, `coinos`, `user`). |
+| Parameter | Type    | Example        | Default | Description                                                                                              |
+|-----------|---------|----------------|---------|----------------------------------------------------------------------------------------------------------|
+| `source`  | String  | `square`       | -       | Optional. Filter by `origin` (e.g. `square`, `coinos`, `user`).                                          |
+| `days`    | Integer | `7`            | -       | Optional. Only return submissions created within the last `days` days. Must be `1 <= days <= 3650`.      |
+| `revoked` | Boolean | `true`         | -       | Optional. Filter by revoked state: `true` returns only revoked submissions, `false` only non-revoked ones. |
+| `area`    | String  | `germany`      | -       | Optional. Filter to submissions inside one area, given as an area ID or URL alias.                        |
+| `areas`   | String  | `1,2,user`     | -       | Optional. Comma-separated area IDs or URL aliases. A submission is returned if it falls inside any area. |
+| `area_ids`| String  | `1,2`          | -       | Alias for `areas`.                                                                                       |
 
 #### Response
 
@@ -63,7 +69,9 @@ Returns the list of place submissions that are not closed and not revoked, order
 | `name`          | String              | Display name of the proposed place.                                                                          |
 | `extra_fields`  | Object (string→any) | Free-form, source-specific metadata (address, opening hours, icon URL, etc.).                              |
 | `ticket_url`    | String or null      | Human-readable URL of the review ticket (e.g. the Gitea issue page) tracking the submission, or `null` if no ticket has been created. Internally the DB stores the Gitea API URL (`…/api/v1/repos/owner/repo/issues/N`); the `/api/v1/repos` segment is stripped on the way out so clients receive a link that opens the issue page in a browser. |
-| `revoked`       | Boolean             | `true` if the source has retracted the submission. The endpoint never returns revoked rows.                  |
+| `revoked`       | Boolean             | `true` if the source has retracted the submission.                                                           |
+| `revocation_processed` | Boolean      | `true` once an editor has finished processing a revocation. Defaults to `false`.                            |
+| `osm_id`        | String or null      | Linked OpenStreetMap element in `<type>:<id>` format, e.g. `node:333`; omitted when not set.                 |
 | `submitted_by`  | Number or null      | `id` of the user who originally created the submission. REST submissions always carry a value here (the authenticated caller); RPC submissions from external import sources may have `null` for legacy rows. |
 | `created_at`    | ISO 8601 datetime   | When the submission was first received.                                                                      |
 | `updated_at`    | ISO 8601 datetime   | When the submission was last updated.                                                                        |
@@ -72,13 +80,14 @@ Returns the list of place submissions that are not closed and not revoked, order
 
 #### Special Behavior
 
-- Only submissions with `closed_at IS NULL` and `revoked = false` are returned.
-- The endpoint is public (no auth required). Because the data is intended for public review by community editors, do not assume the absence of a submission here is permanent; rows appear and disappear as editors work through them.
+- All review states are returned; check `closed_at`, `revoked` and `deleted_at` for the state of each row.
+- Area filters match submissions by their `lat`/`lon` using the area polygon, not by a precomputed association. An unknown area ID or alias returns `404`.
+- The endpoint is public (no auth required).
 - The list is unsorted with respect to submission source. Use `?source=...` to filter to a single origin.
 
 #### Examples
 
-##### Fetch All Open Submissions
+##### Fetch All Submissions
 
 ```bash
 curl --request GET 'https://api.btcmap.org/v4/place-submissions' | jq
@@ -92,13 +101,35 @@ curl --request GET 'https://api.btcmap.org/v4/place-submissions?source=user' | j
 
 Returns only submissions produced by signed-in BTC Map users (i.e. via this REST endpoint). Replace `user` with `square` or any other RPC origin to filter further.
 
+##### Filter by Creation Date and Area
+
+```bash
+curl --request GET 'https://api.btcmap.org/v4/place-submissions?days=7&areas=1,2' | jq
+```
+
+Returns submissions created in the last 7 days that fall inside area `1` or area `2`.
+
+##### Filter by Revoked State
+
+```bash
+curl --request GET 'https://api.btcmap.org/v4/place-submissions?revoked=true' | jq
+```
+
 ##### Empty Result
 
 ```bash
 curl --request GET 'https://api.btcmap.org/v4/place-submissions?source=does_not_exist'
 ```
 
-Returns `[]` when the source is unknown or has no open submissions.
+Returns `[]` when the source is unknown or has no submissions.
+
+##### Error Responses
+
+| Status | Meaning                                                                    |
+|--------|----------------------------------------------------------------------------|
+| `400`  | `days` outside `[1, 3650]`.                                                |
+| `404`  | One of the requested areas does not exist.                                 |
+| `500`  | Database error. Contact the BTC Map team if this persists.                 |
 
 ## Get My Place Submissions
 
@@ -115,9 +146,9 @@ so they can track the outcome of submissions made through
 #### Response
 
 Returns an array of place submission objects with the same fields as
-[Get Open Place Submissions](#get-open-place-submissions). Unlike the public
-list, closed and revoked submissions are included; check `closed_at`,
-`revoked` and `deleted_at` for their state.
+[Get Place Submissions](#get-place-submissions). Unlike the public list,
+soft-deleted submissions are excluded; check `closed_at` and `revoked` for
+their state.
 
 | Status | Description |
 |--------|-------------|
@@ -183,10 +214,10 @@ curl --request POST \
 
 | Field    | Type   | Description                                                                                  |
 |----------|--------|----------------------------------------------------------------------------------------------|
-| `id`     | Number | Unique identifier of the newly created submission. Use it to look the row up via the [Get Open Place Submissions](#get-open-place-submissions) endpoint. |
+| `id`     | Number | Unique identifier of the newly created submission. Use it to look the row up via the [Get Place Submissions](#get-place-submissions) endpoint. |
 | `origin` | String | Always `"user"` for this endpoint.                                                           |
 
-The created submission appears in [Get Open Place Submissions](#get-open-place-submissions) until editors close or revoke it.
+The created submission appears in [Get Place Submissions](#get-place-submissions) until it is deleted; once closed or revoked it remains returned with the corresponding state fields populated.
 
 ### Error Responses
 
@@ -195,3 +226,48 @@ The created submission appears in [Get Open Place Submissions](#get-open-place-s
 | 400    | One or more fields are invalid (e.g. `lat` outside [-90, 90], empty `category`/`name`).                          |
 | 401    | Missing or invalid Bearer token.                                                                                  |
 | 500    | Database error. Contact the BTC Map team if this persists.                                                       |
+
+## Edit a Place Submission
+
+```bash
+curl --request PATCH \
+     --url 'https://api.btcmap.org/v4/place-submissions/18108' \
+     --header "Authorization: Bearer $ACCESS_TOKEN" \
+     --header 'Content-Type: application/json' \
+     --data '{
+       "revoked": true,
+       "revocation_processed": true
+     }'
+```
+
+Partially updates an existing submission and returns the updated object. Only
+admins and roots may call this endpoint. Omitted fields are left unchanged.
+`ticket_url`, `closed_at` and `deleted_at` accept `null` to clear them.
+
+### Request Body
+
+| Field                  | Type                | Required | Description                                                                                   |
+|------------------------|---------------------|----------|-----------------------------------------------------------------------------------------------|
+| `lat`                  | Number              | No       | Latitude of the proposed place. Must be between -90 and 90.                                    |
+| `lon`                  | Number              | No       | Longitude of the proposed place. Must be between -180 and 180.                                 |
+| `category`             | String              | No       | OSM-style category for the place. Cannot be empty.                                             |
+| `name`                 | String              | No       | Display name of the proposed place. Cannot be empty.                                           |
+| `extra_fields`         | Object (string→any) | No       | Replace the free-form metadata object.                                                          |
+| `ticket_url`           | String or null      | No       | Set or clear the review ticket URL.                                                            |
+| `revoked`              | Boolean             | No       | Set whether the source has retracted the submission.                                           |
+| `revocation_processed` | Boolean             | No       | Set whether an editor has processed the revocation.                                            |
+| `osm_id`               | String or null      | No       | Set or clear the linked OSM element in `<type>:<id>` format, e.g. `node:333`.                  |
+| `closed_at`            | ISO 8601 or null    | No       | Set or clear when the submission was closed.                                                   |
+| `deleted_at`           | ISO 8601 or null    | No       | Set or clear when the submission was soft-deleted.                                             |
+
+At least one field must be supplied.
+
+### Error Responses
+
+| Status | Meaning                                                       |
+|--------|---------------------------------------------------------------|
+| 400    | Missing fields, invalid values or a malformed datetime.       |
+| 401    | Missing or invalid Bearer token.                              |
+| 403    | Caller is not an admin or root.                               |
+| 404    | Submission not found.                                         |
+| 500    | Database error. Contact the BTC Map team if this persists.    |
