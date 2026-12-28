@@ -10,9 +10,10 @@
 //! Request types aren't covered: whether `null` is accepted is decided in the
 //! handlers, not in attributes.
 
-use std::path::Path;
 use syn::meta::ParseNestedMeta;
 use syn::{Attribute, Expr, Field, Fields, Item, Lit, Token, Type};
+
+use std::path::Path;
 
 #[derive(Default)]
 struct Attrs {
