@@ -205,7 +205,8 @@ full picture). Rules when working here:
   commit the updated `bindings/ts/` files in the same commit.
 - New exported structs follow the conventions: `#[ts(type = "number")]` on
   i64/u64 fields, `#[ts(type = "string")]` on RFC 3339 timestamp fields,
-  `#[ts(optional)]` on `Option` fields with `skip_serializing_if`, and
+  `#[ts(optional)]` on `Option` fields with `skip_serializing_if` (the
+  `response_bindings_match_serialization` test enforces it), and
   `#[ts(rename = "...")]` when the struct name collides with another module's.
   Export is opt-in: only derive on types the frontend actually consumes.
 - The all-optional `Place` binding must list every `service::element::TAGS`

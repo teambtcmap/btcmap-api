@@ -52,6 +52,7 @@ pub struct Item {
     #[ts(type = "Record<string, unknown>")]
     pub extra_fields: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub ticket_url: Option<String>,
     pub revoked: bool,
     pub revocation_processed: bool,

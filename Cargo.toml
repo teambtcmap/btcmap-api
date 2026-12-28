@@ -173,3 +173,8 @@ quick-xml = "0.42.0"
 # call `Keys::generate()`. Declaring it here keeps it out of the production
 # dependency set; feature unification enables it for test builds only.
 nostr = { version = "0.45.5", default-features = false, features = ["std", "os-rng"] }
+
+# Parses this crate's own source in the test that checks the TypeScript
+# bindings against the serde attributes
+# https://github.com/dtolnay/syn/releases
+syn = { version = "2.0.119", default-features = false, features = ["full", "parsing"] }

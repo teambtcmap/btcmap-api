@@ -72,7 +72,7 @@ Returns all place submissions, including open, closed, revoked and soft-deleted 
 | `category`      | String              | OSM-style category for the place (e.g. `cafe`, `restaurant`, `bar_club_lounge`).                             |
 | `name`          | String              | Display name of the proposed place.                                                                          |
 | `extra_fields`  | Object (string→any) | Free-form, source-specific metadata (address, opening hours, icon URL, etc.).                              |
-| `ticket_url`    | String or null      | Human-readable URL of the review ticket (e.g. the Gitea issue page) tracking the submission, or `null` if no ticket has been created. Internally the DB stores the Gitea API URL (`…/api/v1/repos/owner/repo/issues/N`); the `/api/v1/repos` segment is stripped on the way out so clients receive a link that opens the issue page in a browser. |
+| `ticket_url`    | String              | Human-readable URL of the review ticket (e.g. the Gitea issue page) tracking the submission; omitted if no ticket has been created. Internally the DB stores the Gitea API URL (`…/api/v1/repos/owner/repo/issues/N`); the `/api/v1/repos` segment is stripped on the way out so clients receive a link that opens the issue page in a browser. |
 | `revoked`       | Boolean             | `true` if the source has retracted the submission.                                                           |
 | `revocation_processed` | Boolean      | `true` once an editor has finished processing a revocation. Defaults to `false`.                            |
 | `osm_id`        | String or null      | Linked OpenStreetMap element in `<type>:<id>` format, e.g. `node:333`; omitted when not set.                 |

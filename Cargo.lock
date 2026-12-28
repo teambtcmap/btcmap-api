@@ -764,6 +764,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "strum",
+ "syn 2.0.119",
  "time",
  "time-tz",
  "tokio",

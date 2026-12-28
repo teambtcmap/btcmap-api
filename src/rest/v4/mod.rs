@@ -30,6 +30,8 @@ pub mod place_submissions;
 pub mod places;
 pub mod search;
 pub mod top_editors;
+#[cfg(test)]
+mod ts_bindings;
 pub mod user_avatars;
 pub mod users;
 
