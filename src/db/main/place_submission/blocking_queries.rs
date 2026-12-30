@@ -1,4 +1,4 @@
-use super::schema::{self, Columns, OriginSubmissionCounts, PlaceSubmission};
+use super::schema::{self, Columns, OriginSubmissionCounts, PlaceSubmission, RevocationAction};
 use crate::Result;
 use geojson::JsonObject;
 use rusqlite::{named_params, params, Connection, OptionalExtension};
@@ -77,6 +77,7 @@ pub fn update(id: i64, args: &UpdateArgs, conn: &Connection) -> Result<PlaceSubm
                 {extra_fields} = json(:extra_fields),
                 {ticket_url} = :ticket_url,
                 {revoked} = :revoked,
+                {revocation_action} = CASE WHEN :revoked = 0 THEN NULL ELSE {revocation_action} END,
                 {revocation_processed} = :revocation_processed,
                 {osm_id} = :osm_id,
                 {closed_at} = :closed_at,
@@ -92,6 +93,7 @@ pub fn update(id: i64, args: &UpdateArgs, conn: &Connection) -> Result<PlaceSubm
         extra_fields = Columns::ExtraFields.as_ref(),
         ticket_url = Columns::TicketUrl.as_ref(),
         revoked = Columns::Revoked.as_ref(),
+        revocation_action = Columns::RevocationAction.as_ref(),
         revocation_processed = Columns::RevocationProcessed.as_ref(),
         osm_id = Columns::OsmId.as_ref(),
         closed_at = Columns::ClosedAt.as_ref(),
@@ -101,6 +103,9 @@ pub fn update(id: i64, args: &UpdateArgs, conn: &Connection) -> Result<PlaceSubm
     );
     let closed_at = args.closed_at.map(|it| it.format(&Rfc3339)).transpose()?;
     let deleted_at = args.deleted_at.map(|it| it.format(&Rfc3339)).transpose()?;
+    // A submission that is no longer revoked has no Gitea workflow in flight;
+    // its processed flag is meaningless without a revocation.
+    let revocation_processed = args.revoked && args.revocation_processed;
     conn.query_row(
         &sql,
         named_params! {
@@ -112,7 +117,7 @@ pub fn update(id: i64, args: &UpdateArgs, conn: &Connection) -> Result<PlaceSubm
             ":extra_fields": serde_json::to_string(&args.extra_fields)?,
             ":ticket_url": &args.ticket_url,
             ":revoked": args.revoked,
-            ":revocation_processed": args.revocation_processed,
+            ":revocation_processed": revocation_processed,
             ":osm_id": &args.osm_id,
             ":closed_at": closed_at,
             ":deleted_at": deleted_at,
@@ -134,6 +139,30 @@ pub fn select_open_and_not_revoked(conn: &Connection) -> Result<Vec<PlaceSubmiss
         table = schema::TABLE_NAME,
         closed_at = Columns::ClosedAt.as_ref(),
         revoked = Columns::Revoked.as_ref(),
+        updated_at = Columns::UpdatedAt.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.prepare(&sql)?
+        .query_map(params![], PlaceSubmission::mapper())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn select_revoked_with_ticket_url(conn: &Connection) -> Result<Vec<PlaceSubmission>> {
+    let sql = format!(
+        r#"
+            SELECT {projection}
+            FROM {table}
+            WHERE {revoked} = 1
+                AND {ticket_url} IS NOT NULL
+                AND {revocation_processed} = 0
+            ORDER BY {updated_at} DESC, {id} DESC
+        "#,
+        projection = PlaceSubmission::projection(),
+        table = schema::TABLE_NAME,
+        revoked = Columns::Revoked.as_ref(),
+        ticket_url = Columns::TicketUrl.as_ref(),
+        revocation_processed = Columns::RevocationProcessed.as_ref(),
         updated_at = Columns::UpdatedAt.as_ref(),
         id = Columns::Id.as_ref(),
     );
@@ -316,17 +345,37 @@ pub fn set_fields(
 }
 
 pub fn set_revoked(id: i64, revoked: bool, conn: &Connection) -> Result<PlaceSubmission> {
-    let sql = format!(
-        r#"
-            UPDATE {table}
-            SET {revoked} = ?2
-            WHERE {id} = ?1
-        "#,
-        table = schema::TABLE_NAME,
-        revoked = Columns::Revoked.as_ref(),
-        id = Columns::Id.as_ref(),
-    );
-    conn.execute(&sql, params![id, revoked])?;
+    // Un-revoking ends any Gitea workflow in flight: clear the recorded decision
+    // and completion marker so a later revocation is processed from scratch
+    // instead of inheriting state from the previous one.
+    let sql = if revoked {
+        format!(
+            r#"
+                UPDATE {table}
+                SET {revoked} = 1
+                WHERE {id} = ?1
+            "#,
+            table = schema::TABLE_NAME,
+            revoked = Columns::Revoked.as_ref(),
+            id = Columns::Id.as_ref(),
+        )
+    } else {
+        format!(
+            r#"
+                UPDATE {table}
+                SET {revoked} = 0,
+                    {revocation_action} = NULL,
+                    {revocation_processed} = 0
+                WHERE {id} = ?1
+            "#,
+            table = schema::TABLE_NAME,
+            revoked = Columns::Revoked.as_ref(),
+            revocation_action = Columns::RevocationAction.as_ref(),
+            revocation_processed = Columns::RevocationProcessed.as_ref(),
+            id = Columns::Id.as_ref(),
+        )
+    };
+    conn.execute(&sql, params![id])?;
     select_by_id(id, conn)
 }
 
@@ -342,6 +391,44 @@ pub fn set_ticket_url(id: i64, ticket_url: String, conn: &Connection) -> Result<
         id = Columns::Id.as_ref(),
     );
     conn.execute(&sql, params![id, ticket_url])?;
+    select_by_id(id, conn)
+}
+
+pub fn set_revocation_action(
+    id: i64,
+    action: RevocationAction,
+    conn: &Connection,
+) -> Result<PlaceSubmission> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {revocation_action} = ?2
+            WHERE {id} = ?1
+        "#,
+        table = schema::TABLE_NAME,
+        revocation_action = Columns::RevocationAction.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.execute(&sql, params![id, action])?;
+    select_by_id(id, conn)
+}
+
+pub fn set_revocation_processed(
+    id: i64,
+    processed: bool,
+    conn: &Connection,
+) -> Result<PlaceSubmission> {
+    let sql = format!(
+        r#"
+            UPDATE {table}
+            SET {revocation_processed} = ?2
+            WHERE {id} = ?1
+        "#,
+        table = schema::TABLE_NAME,
+        revocation_processed = Columns::RevocationProcessed.as_ref(),
+        id = Columns::Id.as_ref(),
+    );
+    conn.execute(&sql, params![id, processed])?;
     select_by_id(id, conn)
 }
 
@@ -455,9 +542,11 @@ pub fn set_closed_at(
 #[cfg(test)]
 mod test {
     use crate::db::main::place_submission::blocking_queries::InsertArgs;
+    use crate::db::main::place_submission::schema::RevocationAction;
     use crate::db::main::test::conn;
     use crate::Result;
     use geojson::JsonObject;
+    use rusqlite::Connection;
     use serde_json::Map;
     use time::macros::datetime;
     use time::OffsetDateTime;
@@ -806,6 +895,141 @@ mod test {
 
         let counts = super::select_origin_counts_since(datetime!(2030-01-01 00:00 UTC), &conn)?;
         assert!(counts.is_empty());
+
+        Ok(())
+    }
+
+    fn insert_place(conn: &Connection) -> Result<super::schema::PlaceSubmission> {
+        super::insert(
+            &InsertArgs {
+                origin: "foo".to_string(),
+                external_id: "1".to_string(),
+                lat: 1.0,
+                lon: 2.0,
+                category: "cafe".to_string(),
+                name: "Place 1".to_string(),
+                extra_fields: Map::new(),
+                submitted_by: None,
+            },
+            conn,
+        )
+    }
+
+    #[test]
+    fn select_revoked_with_ticket_url() -> Result<()> {
+        let conn = conn();
+        let submission = insert_place(&conn)?;
+
+        assert!(super::select_revoked_with_ticket_url(&conn)?.is_empty());
+
+        super::set_revoked(submission.id, true, &conn)?;
+        assert!(super::select_revoked_with_ticket_url(&conn)?.is_empty());
+
+        super::set_ticket_url(
+            submission.id,
+            "https://gitea.btcmap.org/api/v1/repos/teambtcmap/btcmap-data/issues/1".to_string(),
+            &conn,
+        )?;
+        let results = super::select_revoked_with_ticket_url(&conn)?;
+        assert_eq!(1, results.len());
+        assert_eq!(submission.id, results[0].id);
+
+        // A finished revocation must not be handed to the sync again: this
+        // query runs on every cron tick.
+        super::set_revocation_processed(submission.id, true, &conn)?;
+        assert!(super::select_revoked_with_ticket_url(&conn)?.is_empty());
+
+        Ok(())
+    }
+
+    #[test]
+    fn set_revocation_action_persists_the_decision() -> Result<()> {
+        let conn = conn();
+        let submission = insert_place(&conn)?;
+        assert_eq!(None, submission.revocation_action);
+
+        let submission =
+            super::set_revocation_action(submission.id, RevocationAction::Reopen, &conn)?;
+        assert_eq!(Some(RevocationAction::Reopen), submission.revocation_action);
+
+        // Read back: the sync re-applies this on a retry.
+        let submission = super::select_by_id(submission.id, &conn)?;
+        assert_eq!(Some(RevocationAction::Reopen), submission.revocation_action);
+
+        Ok(())
+    }
+
+    #[test]
+    fn set_revocation_processed_marks_the_submission_finished() -> Result<()> {
+        let conn = conn();
+        let submission = insert_place(&conn)?;
+        assert!(!submission.revocation_processed);
+
+        let submission = super::set_revocation_processed(submission.id, true, &conn)?;
+        assert!(submission.revocation_processed);
+
+        let submission = super::set_revocation_processed(submission.id, false, &conn)?;
+        assert!(!submission.revocation_processed);
+
+        Ok(())
+    }
+
+    #[test]
+    fn unrevoking_clears_the_revocation_workflow() -> Result<()> {
+        let conn = conn();
+        let submission = insert_place(&conn)?;
+        super::set_revoked(submission.id, true, &conn)?;
+        super::set_ticket_url(
+            submission.id,
+            "https://gitea.btcmap.org/api/v1/repos/teambtcmap/btcmap-data/issues/1".to_string(),
+            &conn,
+        )?;
+        super::set_revocation_action(submission.id, RevocationAction::Close, &conn)?;
+        super::set_revocation_processed(submission.id, true, &conn)?;
+
+        let submission = super::set_revoked(submission.id, false, &conn)?;
+        assert!(!submission.revoked);
+        assert_eq!(None, submission.revocation_action);
+        assert!(!submission.revocation_processed);
+
+        // Re-revoking must be handed to the sync again and decide afresh.
+        let submission = super::set_revoked(submission.id, true, &conn)?;
+        assert_eq!(None, submission.revocation_action);
+        assert!(!submission.revocation_processed);
+        assert_eq!(1, super::select_revoked_with_ticket_url(&conn)?.len());
+
+        Ok(())
+    }
+
+    #[test]
+    fn updating_a_submission_to_not_revoked_clears_the_revocation_workflow() -> Result<()> {
+        let conn = conn();
+        let submission = insert_place(&conn)?;
+        let submission = super::set_revoked(submission.id, true, &conn)?;
+        let submission =
+            super::set_revocation_action(submission.id, RevocationAction::Close, &conn)?;
+        let submission = super::set_revocation_processed(submission.id, true, &conn)?;
+
+        let submission = super::update(
+            submission.id,
+            &super::UpdateArgs {
+                lat: submission.lat,
+                lon: submission.lon,
+                category: submission.category.clone(),
+                name: submission.name.clone(),
+                extra_fields: submission.extra_fields.clone(),
+                ticket_url: submission.ticket_url.clone(),
+                revoked: false,
+                revocation_processed: true,
+                osm_id: submission.osm_id.clone(),
+                closed_at: submission.closed_at,
+                deleted_at: submission.deleted_at,
+            },
+            &conn,
+        )?;
+        assert!(!submission.revoked);
+        assert_eq!(None, submission.revocation_action);
+        assert!(!submission.revocation_processed);
 
         Ok(())
     }

@@ -74,7 +74,7 @@ Returns all place submissions, including open, closed, revoked and soft-deleted 
 | `extra_fields`  | Object (string→any) | Free-form, source-specific metadata (address, opening hours, icon URL, etc.).                              |
 | `ticket_url`    | String or null      | Human-readable URL of the review ticket (e.g. the Gitea issue page) tracking the submission, or `null` if no ticket has been created. Internally the DB stores the Gitea API URL (`…/api/v1/repos/owner/repo/issues/N`); the `/api/v1/repos` segment is stripped on the way out so clients receive a link that opens the issue page in a browser. |
 | `revoked`       | Boolean             | `true` if the source has retracted the submission.                                                           |
-| `revocation_processed` | Boolean      | `true` once an editor has finished processing a revocation. Defaults to `false`.                            |
+| `revocation_processed` | Boolean      | `true` once the revocation has been processed: set by the Gitea sync when it finishes the ticket, or by an editor who handled it manually. Defaults to `false`. |
 | `osm_id`        | String or null      | Linked OpenStreetMap element in `<type>:<id>` format, e.g. `node:333`; omitted when not set.                 |
 | `submitted_by`  | Number or null      | `id` of the user who originally created the submission. REST submissions always carry a value here (the authenticated caller); RPC submissions from external import sources may have `null` for legacy rows. |
 | `created_at`    | ISO 8601 datetime   | When the submission was first received.                                                                      |
@@ -259,7 +259,7 @@ admins and roots may call this endpoint. Omitted fields are left unchanged.
 | `extra_fields`         | Object (string→any) | No       | Replace the free-form metadata object.                                                          |
 | `ticket_url`           | String or null      | No       | Set or clear the review ticket URL.                                                            |
 | `revoked`              | Boolean             | No       | Set whether the source has retracted the submission.                                           |
-| `revocation_processed` | Boolean             | No       | Set whether an editor has processed the revocation.                                            |
+| `revocation_processed` | Boolean             | No       | Set whether the revocation has been processed (to skip or finish manual handling).              |
 | `osm_id`               | String or null      | No       | Set or clear the linked OSM element in `<type>:<id>` format, e.g. `node:333`.                  |
 | `closed_at`            | ISO 8601 or null    | No       | Set or clear when the submission was closed.                                                   |
 | `deleted_at`           | ISO 8601 or null    | No       | Set or clear when the submission was soft-deleted.                                             |

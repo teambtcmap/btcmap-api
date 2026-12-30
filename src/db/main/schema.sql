@@ -173,7 +173,8 @@ CREATE TABLE place_submission(
     closed_at TEXT,
     deleted_at TEXT,
     revocation_processed INTEGER NOT NULL DEFAULT 0,
-    osm_id TEXT
+    osm_id TEXT,
+    revocation_action TEXT
 ) STRICT;
 CREATE TABLE place_report(
     id INTEGER PRIMARY KEY NOT NULL,
@@ -327,7 +328,7 @@ CREATE TRIGGER area_updated_at UPDATE OF alias, bbox_west, bbox_south, bbox_east
 BEGIN
     UPDATE area SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
-CREATE TRIGGER place_submission_updated_at UPDATE OF origin, external_id, lat, lon, category, name, extra_fields, ticket_url, revoked, revocation_processed, osm_id, submitted_by, created_at, closed_at, deleted_at ON place_submission
+CREATE TRIGGER place_submission_updated_at UPDATE OF origin, external_id, lat, lon, category, name, extra_fields, ticket_url, revoked, revocation_action, revocation_processed, osm_id, submitted_by, created_at, closed_at, deleted_at ON place_submission
 BEGIN
     UPDATE place_submission SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ') WHERE id = old.id;
 END;
