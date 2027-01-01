@@ -83,6 +83,16 @@ curl 'https://api.btcmap.org/v4/place-issues?area_id=120'
 curl 'https://api.btcmap.org/v4/place-issues?area_id=120&limit=10&offset=20'
 ```
 
+## Get Issues for a Specific Place
+
+Retrieves all active issues for a single place, supporting both BTC Map numerical IDs and OSM IDs (`element_type:id`). This endpoint lives under [Places](places.md#fetch-place-issues).
+
+```bash
+curl 'https://api.btcmap.org/v4/places/456/issues'
+```
+
+Pass `include_deleted=true` to include soft-deleted issues.
+
 ## Get Place Issue by ID
 
 Retrieves a single place issue by its ID.

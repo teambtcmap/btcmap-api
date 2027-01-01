@@ -9,6 +9,7 @@ This document describes the endpoints for interacting with places in REST API v4
 - [Fetch Place](#fetch-place)
 - [Fetch Place History](#fetch-place-history)
 - [Fetch Place Comments](#fetch-place-comments)
+- [Fetch Place Issues](#fetch-place-issues)
 - [Fetch Place OpenGraph Image](#fetch-place-opengraph-image)
 - [Place Images](place-images.md)
 - [Get Saved Places](#get-saved-places)
@@ -401,6 +402,53 @@ curl GET https://api.btcmap.org/v4/places/22923/comments
   }
 ]
 ```
+
+### Fetch Place Issues
+
+Retrieves issues for a specific place by its ID. It supports both BTC Map numerical IDs and OSM IDs (`element_type:id`). Active issues are returned by default; deleted issues are omitted unless `include_deleted=true` is passed.
+
+```bash
+curl https://api.btcmap.org/v4/places/{id}/issues
+```
+
+#### Path Parameters
+
+| Parameter | Type | Example | Default | Description |
+|-----------|------|---------|---------|-------------|
+| `id` | String | `5` or `node:28` | - | **Required**. BTC Map numerical ID or OSM ID (`element_type:id`). |
+
+#### Query Parameters
+
+| Parameter | Type | Example | Default | Description |
+|-----------|------|---------|---------|-------------|
+| `include_deleted` | Boolean | `true` | `false` | Whether to include soft-deleted issues. |
+
+#### Examples
+
+##### Get Issues for a Place
+
+```bash
+curl 'https://api.btcmap.org/v4/places/5005/issues'
+```
+
+```json
+[
+  {
+    "id": 123,
+    "place_id": 5005,
+    "code": "outdated",
+    "severity": 3,
+    "created_at": "2024-01-15T10:30:00Z",
+    "updated_at": "2024-01-15T10:30:00Z"
+  }
+]
+```
+
+#### Error Cases
+
+| HTTP status | `code` | Condition |
+|-------------|--------|-----------|
+| 404 | `not_found` | The place ID does not resolve to a place. |
 
 ### Fetch Place OpenGraph Image
 
