@@ -22,6 +22,7 @@ Images live in the `image.db` `place` table and are served publicly.
 - [List Recent Place Images](#list-recent-place-images)
 - [Add Place Image](#add-place-image)
 - [Get Place Image](#get-place-image)
+- [Get Primary Place Image](#get-primary-place-image)
 - [Delete Place Image](#delete-place-image)
 - [Reorder Place Images](#reorder-place-images)
 
@@ -289,6 +290,47 @@ raster.
 |--------|-----------------------------------------------------------------------------------------------|
 | 400    | `id` too long, or `w`/`h` set to `0`.                                                          |
 | 404    | The place does not exist, the image does not exist, or the image belongs to a different place. |
+
+### Get Primary Place Image
+
+Serves the bytes of the place's highest-priority image, using the same order as
+[List Place Images](#list-place-images): an admin-ordered image comes first, in
+`position` order, otherwise the newest image wins. Useful for showing a single
+cover photo without fetching the list first. Returns `404` when the place has no
+images.
+
+```bash
+curl -o primary.jpg 'https://api.btcmap.org/v4/places/42/images/primary?w=512&h=512'
+```
+
+#### Path Parameters
+
+| Parameter | Type   | Example                   | Description                                                              |
+|-----------|--------|---------------------------|--------------------------------------------------------------------------|
+| `id`      | String | `42` or `node:1234567890` | **Required**. Place ID (numeric) or an OSM reference (`node:…`, `way:…`, `relation:…`). |
+
+#### Query Parameters
+
+| Parameter | Type    | Example | Default       | Description                                              |
+|-----------|---------|---------|---------------|----------------------------------------------------------|
+| `w`       | Integer | `256`   | source width  | Maximum output width in pixels.                          |
+| `h`       | Integer | `256`   | source height | Maximum output height in pixels.                         |
+
+Resizing works exactly like [Get Place Image](#get-place-image).
+
+The response carries `Cache-Control: public, max-age=86400` (a one-day cache)
+and an `ETag` derived from the chosen image and the `w`/`h` query parameters.
+Send the `ETag` back in `If-None-Match` to revalidate: when it still matches,
+the API returns `304 Not Modified` without a body. Because the primary image
+can change after a new upload, delete or reorder, clients may see the previous
+primary for up to one day.
+
+#### Errors
+
+| Status | Meaning                                                                                          |
+|--------|--------------------------------------------------------------------------------------------------|
+| 400    | `id` too long, or `w`/`h` set to `0`.                                                             |
+| 404    | The place does not exist or has no images.                                                       |
 
 ### Delete Place Image
 

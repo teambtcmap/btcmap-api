@@ -87,6 +87,27 @@ pub fn select_by_place_id(place_id: i64, conn: &Connection) -> Result<Vec<PlaceI
     .map_err(Into::into)
 }
 
+/// Metadata of the place's highest-priority image: same ordering as
+/// [`select_by_place_id`], just the first row and without the bytes, so
+/// conditional requests can be answered before loading the blob.
+pub fn select_primary_meta_by_place_id(place_id: i64, conn: &Connection) -> Result<PlaceImageMeta> {
+    conn.query_row(
+        &format!(
+            r#"
+                SELECT {projection}
+                FROM {TABLE}
+                WHERE {PlaceId} = ?1
+                ORDER BY {Position} IS NULL, {Position}, {Id} DESC
+                LIMIT 1
+            "#,
+            projection = PlaceImageMeta::projection(),
+        ),
+        params![place_id],
+        PlaceImageMeta::mapper(),
+    )
+    .map_err(Into::into)
+}
+
 pub fn select_by_place_id_and_type(
     place_id: i64,
     r#type: &str,
@@ -420,6 +441,27 @@ mod test {
             .map(|it| it.id)
             .collect();
         assert_eq!(vec![b, a, c], ids);
+
+        Ok(())
+    }
+
+    #[test]
+    fn select_primary_meta_returns_highest_priority_image() -> Result<()> {
+        let mut conn = conn();
+        let a = insert(1, "user", &conn)?;
+        let b = insert(1, "user", &conn)?;
+        // Newest first when nothing is positioned.
+        assert_eq!(super::select_primary_meta_by_place_id(1, &conn)?.id, b);
+
+        let c = insert(1, "report", &conn)?;
+        assert_eq!(super::select_primary_meta_by_place_id(1, &conn)?.id, c);
+
+        // An admin-chosen order beats recency.
+        assert!(super::set_positions(1, "user", &[a, b], &mut conn)?);
+        assert_eq!(super::select_primary_meta_by_place_id(1, &conn)?.id, a);
+
+        // No images for another place.
+        assert!(super::select_primary_meta_by_place_id(2, &conn).is_err());
 
         Ok(())
     }

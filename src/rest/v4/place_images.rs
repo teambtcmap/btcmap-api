@@ -13,12 +13,14 @@ use crate::service;
 use crate::Error;
 use actix_web::delete;
 use actix_web::get;
+use actix_web::http::header;
 use actix_web::post;
 use actix_web::put;
 use actix_web::web::Data;
 use actix_web::web::Json;
 use actix_web::web::Path;
 use actix_web::web::Query;
+use actix_web::HttpRequest;
 use actix_web::HttpResponse;
 use serde::Deserialize;
 use serde::Serialize;
@@ -30,6 +32,11 @@ use tracing::info;
 /// Image type used for photos uploaded directly by signed-in users (as opposed
 /// to `report` evidence, which is tied to a place report).
 const IMAGE_TYPE: &str = "user";
+
+/// Primary images are dynamic (a new upload, delete or reorder changes which
+/// image wins), but a one-day cache is acceptable while the ETag keeps
+/// revalidations cheap after expiry.
+const PRIMARY_IMAGE_CACHE_CONTROL: &str = "public, max-age=86400";
 
 #[derive(Deserialize)]
 pub struct GetListArgs {
@@ -201,12 +208,7 @@ pub async fn get_by_place_id_and_image_id(
     image_pool: Data<ImagePool>,
 ) -> Result<HttpResponse, RestApiError> {
     let (id, image_id) = path.into_inner();
-    if let Some(0) = args.w {
-        return Err(RestApiError::invalid_input("w must be greater than 0"));
-    }
-    if let Some(0) = args.h {
-        return Err(RestApiError::invalid_input("h must be greater than 0"));
-    }
+    validate_image_args(&args)?;
     let place_id = resolve_place_id(id, &pool).await?;
     let image = db::image::place::queries::select_by_id(image_id, &image_pool)
         .await
@@ -217,10 +219,97 @@ pub async fn get_by_place_id_and_image_id(
     if image.place_id != place_id {
         return Err(RestApiError::not_found());
     }
-    let (bytes, content_type) = service::image::render(image.image_data, args.w, args.h)
-        .await
-        .map_err(|_| RestApiError::database())?;
+    let (bytes, content_type) = render_image_bytes(image, args.w, args.h).await?;
     Ok(HttpResponse::Ok().content_type(content_type).body(bytes))
+}
+
+/// Serve the place's highest-priority image. Priority follows the list order:
+/// admin-ordered images first (`position` `0`, `1`, …), then newest first.
+/// Public; optionally resized with `w`/`h`.
+#[get("{id}/images/primary")]
+pub async fn get_primary_by_place_id(
+    req: HttpRequest,
+    id: Path<String>,
+    args: Query<GetImageArgs>,
+    pool: Data<MainPool>,
+    image_pool: Data<ImagePool>,
+) -> Result<HttpResponse, RestApiError> {
+    validate_image_args(&args)?;
+    let place_id = resolve_place_id(id.into_inner(), &pool).await?;
+    let image = db::image::place::queries::select_primary_meta_by_place_id(place_id, &image_pool)
+        .await
+        .map_err(|e| match e {
+            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
+            _ => RestApiError::database(),
+        })?;
+    let etag = primary_image_etag(image.id, image.created_at, args.w, args.h);
+    if if_none_match_matches(&req, &etag) {
+        return Ok(HttpResponse::NotModified()
+            .insert_header((header::ETAG, etag))
+            .insert_header((header::CACHE_CONTROL, PRIMARY_IMAGE_CACHE_CONTROL))
+            .finish());
+    }
+    // Only load the potentially large blob once we know we need to serve it.
+    let image = db::image::place::queries::select_by_id(image.id, &image_pool)
+        .await
+        .map_err(|e| match e {
+            Error::Rusqlite(rusqlite::Error::QueryReturnedNoRows) => RestApiError::not_found(),
+            _ => RestApiError::database(),
+        })?;
+    let (bytes, content_type) = render_image_bytes(image, args.w, args.h).await?;
+    Ok(HttpResponse::Ok()
+        .content_type(content_type)
+        .insert_header((header::ETAG, etag))
+        .insert_header((header::CACHE_CONTROL, PRIMARY_IMAGE_CACHE_CONTROL))
+        .body(bytes))
+}
+
+fn primary_image_etag(
+    image_id: i64,
+    created_at: OffsetDateTime,
+    w: Option<u32>,
+    h: Option<u32>,
+) -> String {
+    format!(
+        "\"primary-{}-{}-{}-{}\"",
+        image_id,
+        created_at.unix_timestamp_nanos(),
+        w.unwrap_or(0),
+        h.unwrap_or(0),
+    )
+}
+
+fn if_none_match_matches(req: &HttpRequest, etag: &str) -> bool {
+    let Some(value) = req.headers().get(header::IF_NONE_MATCH) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    value.split(',').any(|candidate| {
+        let candidate = candidate.trim();
+        candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == etag
+    })
+}
+
+fn validate_image_args(args: &GetImageArgs) -> Result<(), RestApiError> {
+    if let Some(0) = args.w {
+        return Err(RestApiError::invalid_input("w must be greater than 0"));
+    }
+    if let Some(0) = args.h {
+        return Err(RestApiError::invalid_input("h must be greater than 0"));
+    }
+    Ok(())
+}
+
+async fn render_image_bytes(
+    image: PlaceImage,
+    w: Option<u32>,
+    h: Option<u32>,
+) -> Result<(Vec<u8>, String), RestApiError> {
+    service::image::render(image.image_data, w, h)
+        .await
+        .map_err(|_| RestApiError::database())
 }
 
 #[derive(Deserialize, ts_rs::TS)]
@@ -563,6 +652,129 @@ mod test {
             Some("image/png"),
         );
         assert_eq!(test::read_body(res).await.to_vec(), bytes);
+
+        Ok(())
+    }
+
+    #[test]
+    async fn serves_primary_image_by_priority() -> Result<()> {
+        let main_pool = pool();
+        let image_pool = crate::db::image::test::pool();
+        let place_id = insert_place(&main_pool, 1).await?;
+        let older_bytes = encode_png(4, 2);
+        let newer_bytes = encode_png(2, 4);
+        let older = insert_image(&image_pool, place_id, "user", older_bytes.clone()).await?;
+        let newer = insert_image(&image_pool, place_id, "user", newer_bytes.clone()).await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(main_pool))
+                .app_data(Data::new(image_pool.clone()))
+                .service(
+                    scope("/places")
+                        .service(super::get_primary_by_place_id)
+                        .service(super::get_by_place_id_and_image_id),
+                ),
+        )
+        .await;
+
+        // Newest image wins by default.
+        let req = TestRequest::get()
+            .uri(&format!("/places/{place_id}/images/primary"))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), 200);
+        assert_eq!(
+            res.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("image/png"),
+        );
+        assert_eq!(
+            res.headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400"),
+        );
+        let etag = res
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .expect("primary image should set an ETag")
+            .to_string();
+        assert_eq!(test::read_body(res).await.to_vec(), newer_bytes);
+
+        // Revalidation with the same ETag skips the body.
+        let req = TestRequest::get()
+            .uri(&format!("/places/{place_id}/images/primary"))
+            .insert_header((header::IF_NONE_MATCH, etag.clone()))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            res.headers().get("etag").and_then(|v| v.to_str().ok()),
+            Some(etag.as_str()),
+        );
+        assert_eq!(
+            res.headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400"),
+        );
+        assert!(test::read_body(res).await.is_empty());
+
+        // Once ordered, position 0 wins even if older.
+        assert!(
+            db::image::place::queries::set_positions(
+                place_id,
+                "user",
+                vec![older, newer],
+                &image_pool
+            )
+            .await?
+        );
+        let req = TestRequest::get()
+            .uri(&format!("/places/{place_id}/images/primary"))
+            .insert_header((header::IF_NONE_MATCH, etag.clone()))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), 200);
+        let new_etag = res
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .expect("primary image should set an ETag");
+        assert_ne!(new_etag, etag);
+        assert_eq!(test::read_body(res).await.to_vec(), older_bytes);
+
+        Ok(())
+    }
+
+    #[test]
+    async fn primary_image_not_found_without_images() -> Result<()> {
+        let main_pool = pool();
+        let image_pool = crate::db::image::test::pool();
+        let place_id = insert_place(&main_pool, 1).await?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::new(main_pool))
+                .app_data(Data::new(image_pool))
+                .service(scope("/places").service(super::get_primary_by_place_id)),
+        )
+        .await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/places/{place_id}/images/primary"))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), 404);
+
+        let req = TestRequest::get()
+            .uri(&format!("/places/{place_id}/images/primary?w=0"))
+            .to_request();
+        let res = test::call_service(&app, req).await;
+        assert_eq!(res.status(), 400);
 
         Ok(())
     }

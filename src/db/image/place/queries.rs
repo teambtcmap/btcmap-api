@@ -32,6 +32,13 @@ pub async fn select_by_place_id(place_id: i64, pool: &Pool) -> Result<Vec<PlaceI
         .await?
 }
 
+pub async fn select_primary_meta_by_place_id(place_id: i64, pool: &Pool) -> Result<PlaceImageMeta> {
+    pool.get()
+        .await?
+        .interact(move |conn| blocking_queries::select_primary_meta_by_place_id(place_id, conn))
+        .await?
+}
+
 pub async fn select_by_place_id_and_type(
     place_id: i64,
     r#type: &str,
