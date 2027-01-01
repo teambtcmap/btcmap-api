@@ -711,7 +711,8 @@ curl -X PUT https://api.btcmap.org/v4/users/me/osm \
 ```json
 {
   "osm_id": 12345,
-  "osm_username": "Mapper"
+  "osm_username": "Mapper",
+  "osm_access_token": "osm-oauth-access-token"
 }
 ```
 
@@ -719,6 +720,7 @@ curl -X PUT https://api.btcmap.org/v4/users/me/osm \
 |-------|------|-------------|
 | osm_id | Number | Numeric OpenStreetMap user id now linked to the account |
 | osm_username | String \| null | OpenStreetMap display name cached at link time |
+| osm_access_token | String | OSM OAuth access token for direct OSM edits. Returned once by this endpoint; the API does not store it. Present only when the link flow requested the `write_api` scope |
 
 ### Unlink OpenStreetMap Identity
 

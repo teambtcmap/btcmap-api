@@ -13,6 +13,10 @@ pub const DEFAULT_USERINFO_URL: &str = "https://www.openstreetmap.org/oauth2/use
 /// userinfo endpoint.
 pub const SCOPE: &str = "openid";
 
+/// Scope requested when the client also needs to edit OpenStreetMap on the
+/// user's behalf (e.g. bumping check dates from the issues screen).
+pub const SCOPE_WRITE_API: &str = "openid write_api";
+
 /// Identifies this application to OSM while still allowing callers to inject
 /// a different User-Agent in tests.
 const USER_AGENT: &str = "btcmap-api/0.1 (https://btcmap.org)";
@@ -77,6 +81,15 @@ impl OsmOAuthConfig {
     /// application. `state` is passed through verbatim for the client to
     /// verify on callback.
     pub fn authorize_url(&self, state: Option<&str>) -> Result<String, OsmOAuthError> {
+        self.authorize_url_with_scope(state, SCOPE)
+    }
+
+    /// Like [Self::authorize_url], requesting [scope] from OpenStreetMap.
+    pub fn authorize_url_with_scope(
+        &self,
+        state: Option<&str>,
+        scope: &str,
+    ) -> Result<String, OsmOAuthError> {
         if self.client_id.is_empty() || self.redirect_uri.is_empty() {
             return Err(OsmOAuthError::NotConfigured);
         }
@@ -88,7 +101,7 @@ impl OsmOAuthConfig {
                 .append_pair("response_type", "code")
                 .append_pair("client_id", &self.client_id)
                 .append_pair("redirect_uri", &self.redirect_uri)
-                .append_pair("scope", SCOPE);
+                .append_pair("scope", scope);
             if let Some(state) = state {
                 pairs.append_pair("state", state);
             }
@@ -103,7 +116,7 @@ impl OsmOAuthConfig {
         code: &str,
         redirect_uri: Option<&str>,
         code_verifier: Option<&str>,
-    ) -> Result<OsmIdentity, OsmOAuthError> {
+    ) -> Result<OsmTokenExchange, OsmOAuthError> {
         if !self.is_configured() {
             return Err(OsmOAuthError::NotConfigured);
         }
@@ -180,10 +193,11 @@ impl OsmOAuthConfig {
                 "token response did not include an access token".to_string(),
             ));
         }
+        let access_token = token.access_token;
 
         let userinfo_response = client
             .get(&self.userinfo_url)
-            .bearer_auth(&token.access_token)
+            .bearer_auth(&access_token)
             .send()
             .await
             .map_err(|e| OsmOAuthError::Upstream(format!("userinfo request failed: {e}")))?;
@@ -215,9 +229,12 @@ impl OsmOAuthConfig {
             .map(|name| crate::service::nostr::clean_name(&name))
             .filter(|name| !name.is_empty());
 
-        Ok(OsmIdentity {
-            id: osm_id,
-            username,
+        Ok(OsmTokenExchange {
+            identity: OsmIdentity {
+                id: osm_id,
+                username,
+            },
+            access_token,
         })
     }
 }
@@ -238,6 +255,23 @@ fn parse_subject(value: &serde_json::Value) -> Option<i64> {
 pub struct OsmIdentity {
     pub id: i64,
     pub username: Option<String>,
+}
+
+/// The OAuth exchange result: the OSM identity plus the access token the
+/// client can use to edit OSM directly on the user's behalf.
+pub struct OsmTokenExchange {
+    pub identity: OsmIdentity,
+    pub access_token: String,
+}
+
+impl std::fmt::Debug for OsmTokenExchange {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OsmTokenExchange")
+            .field("identity", &self.identity)
+            .field("access_token", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -297,6 +331,21 @@ mod test {
     }
 
     #[test]
+    fn authorize_url_can_request_write_api_scope() {
+        let url = Url::parse(
+            &config()
+                .authorize_url_with_scope(Some("xyz"), SCOPE_WRITE_API)
+                .unwrap(),
+        )
+        .unwrap();
+        let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            params.get("scope").map(String::as_str),
+            Some("openid write_api")
+        );
+    }
+
+    #[test]
     fn parse_subject_accepts_string_and_number_and_rejects_non_positive() {
         assert_eq!(parse_subject(&serde_json::json!("123")), Some(123));
         assert_eq!(parse_subject(&serde_json::json!(456)), Some(456));
@@ -337,17 +386,18 @@ mod test {
         let mut cfg = config();
         cfg.token_url = format!("http://{addr}/token");
         cfg.userinfo_url = format!("http://{addr}/userinfo");
-        let identity = cfg
+        let exchange = cfg
             .exchange_code("code-1", None, Some("verifier"))
             .await
             .unwrap();
         assert_eq!(
-            identity,
+            exchange.identity,
             OsmIdentity {
                 id: 12345,
                 username: Some("mapper".into()),
             }
         );
+        assert_eq!("osm-token", exchange.access_token);
 
         let requests = server.await.unwrap();
         assert!(requests[0].starts_with("POST /token"));

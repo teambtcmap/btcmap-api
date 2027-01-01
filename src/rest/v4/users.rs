@@ -732,7 +732,8 @@ pub async fn put_osm(
 ) -> Result<Json<OsmIdentityResponse>, RestApiError> {
     let user = auth.user.ok_or_else(RestApiError::unauthorized)?;
     let config = config_from_request(&req)?;
-    let identity = exchange_identity(&config, &args).await?;
+    let exchange = exchange_identity(&config, &args).await?;
+    let identity = exchange.identity;
 
     if let Some(existing) = db::main::user::queries::select_by_osm_id(identity.id, &pool)
         .await
@@ -752,7 +753,10 @@ pub async fn put_osm(
     .await
     .map_err(|e| conflict_or_database(&e, "user.osm_id", osm_conflict))?;
 
-    Ok(Json(OsmIdentityResponse::from_user(&updated)))
+    Ok(Json(OsmIdentityResponse::linked(
+        &updated,
+        exchange.access_token,
+    )))
 }
 
 /// 400 returned when the proven OSM account is already linked to a different
@@ -1424,6 +1428,7 @@ mod test {
 
         assert_eq!(res.osm_id, Some(777));
         assert_eq!(res.osm_username.as_deref(), Some("mapper"));
+        assert_eq!(res.osm_access_token.as_deref(), Some("token"));
         let reloaded = db::main::user::queries::select_by_id(user.id, &pool).await?;
         assert_eq!(reloaded.osm_id, Some(777));
         assert_eq!(reloaded.osm_username.as_deref(), Some("mapper"));

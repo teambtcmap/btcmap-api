@@ -4,7 +4,9 @@ use crate::db::main::MainPool;
 use crate::rest::error::{RestApiError, RestApiErrorCode, RestResult};
 use crate::service;
 use crate::service::nostr::PROFILE_NAME_MAX_CHARS;
-use crate::service::osm_oauth::{OsmIdentity, OsmOAuthConfig, OsmOAuthError};
+use crate::service::osm_oauth::{
+    OsmIdentity, OsmOAuthConfig, OsmOAuthError, OsmTokenExchange, SCOPE_WRITE_API,
+};
 use actix_web::get;
 use actix_web::post;
 use actix_web::web::Data;
@@ -46,6 +48,13 @@ pub struct OsmIdentityResponse {
     #[ts(type = "number | null")]
     pub osm_id: Option<i64>,
     pub osm_username: Option<String>,
+    /// OSM OAuth access token returned once by the link endpoint so the client
+    /// can edit OSM directly. Never stored by the API and omitted everywhere
+    /// else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
+    #[ts(optional)]
+    pub osm_access_token: Option<String>,
 }
 
 impl OsmIdentityResponse {
@@ -53,6 +62,15 @@ impl OsmIdentityResponse {
         Self {
             osm_id: user.osm_id,
             osm_username: user.osm_username.clone(),
+            osm_access_token: None,
+        }
+    }
+
+    pub fn linked(user: &User, access_token: String) -> Self {
+        Self {
+            osm_id: user.osm_id,
+            osm_username: user.osm_username.clone(),
+            osm_access_token: Some(access_token),
         }
     }
 }
@@ -67,22 +85,28 @@ pub struct OsmAuthorizeResponse {
 pub struct OsmAuthorizeArgs {
     /// Optional OAuth state value echoed back by OpenStreetMap on redirect.
     pub state: Option<String>,
+    /// Request the `write_api` scope so the returned token can edit OSM.
+    pub write_api: Option<bool>,
 }
 
 /// `GET /v4/auth/osm/authorize`
 ///
 /// Returns the OpenStreetMap authorization URL the client should send the
-/// user's browser to. The URL requests the `openid` scope and includes the
-/// server's configured client id and redirect URI.
+/// user's browser to. The URL requests the `openid` scope (plus `write_api`
+/// when requested) and includes the server's configured client id and redirect
+/// URI.
 #[get("/osm/authorize")]
 pub async fn get_authorize(
     req: HttpRequest,
     args: Query<OsmAuthorizeArgs>,
 ) -> RestResult<OsmAuthorizeResponse> {
     let config = config_from_request(&req)?;
-    let url = config
-        .authorize_url(args.state.as_deref())
-        .map_err(map_oauth_error)?;
+    let url = if args.write_api.unwrap_or(false) {
+        config.authorize_url_with_scope(args.state.as_deref(), SCOPE_WRITE_API)
+    } else {
+        config.authorize_url(args.state.as_deref())
+    }
+    .map_err(map_oauth_error)?;
     Ok(Json(OsmAuthorizeResponse { url }))
 }
 
@@ -101,7 +125,7 @@ pub async fn auth_osm(
     pool: Data<MainPool>,
 ) -> RestResult<AuthOsmResponse> {
     let config = config_from_request(&req)?;
-    let identity = exchange_identity(&config, &args).await?;
+    let identity = exchange_identity(&config, &args).await?.identity;
 
     let user = match db::main::user::queries::select_by_osm_id(identity.id, &pool)
         .await
@@ -175,7 +199,7 @@ pub(crate) fn config_from_request(req: &HttpRequest) -> Result<OsmOAuthConfig, R
 pub(crate) async fn exchange_identity(
     config: &OsmOAuthConfig,
     args: &AuthOsmArgs,
-) -> Result<OsmIdentity, RestApiError> {
+) -> Result<OsmTokenExchange, RestApiError> {
     config
         .exchange_code(
             &args.code,
@@ -339,6 +363,26 @@ pub(crate) mod test {
         let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         assert_eq!(params.get("state").map(String::as_str), Some("abc"));
         assert_eq!(params.get("scope").map(String::as_str), Some("openid"));
+        Ok(())
+    }
+
+    #[actix_web::test]
+    async fn authorize_can_request_write_api_scope() -> Result<()> {
+        let app = test::init_service(build_app(
+            Data::new(pool()),
+            Some(mock_config("http://127.0.0.1:1")),
+        ))
+        .await;
+        let req = TestRequest::get()
+            .uri("/auth/osm/authorize?state=abc&write_api=true")
+            .to_request();
+        let res: OsmAuthorizeResponse = test::call_and_read_body_json(&app, req).await;
+        let url = url::Url::parse(&res.url).unwrap();
+        let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            params.get("scope").map(String::as_str),
+            Some("openid write_api")
+        );
         Ok(())
     }
 

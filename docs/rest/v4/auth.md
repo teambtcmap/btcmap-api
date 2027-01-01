@@ -148,14 +148,16 @@ missing, the OSM endpoints return `500` with code `internal`.
 
 Returns the URL to send the user's browser to in order to authorize the
 application with OpenStreetMap. The URL requests the `openid` scope and
-includes the configured client id and redirect URI. Clients should generate a
-random `state` value, include it here, and verify it when OSM redirects back to
-the redirect URI (before posting the `code` to the sign-in or link endpoint).
+includes the configured client id and redirect URI. Pass `write_api=true` when
+linking an OSM account that the client will also use for direct OSM edits; it
+adds the `write_api` scope. Clients should generate a random `state` value,
+include it here, and verify it when OSM redirects back to the redirect URI
+(before posting the `code` to the sign-in or link endpoint).
 
 #### Example Request
 
 ```bash
-curl 'https://api.btcmap.org/v4/auth/osm/authorize?state=random-state'
+curl 'https://api.btcmap.org/v4/auth/osm/authorize?state=random-state&write_api=true'
 ```
 
 #### Query Parameters
@@ -163,6 +165,7 @@ curl 'https://api.btcmap.org/v4/auth/osm/authorize?state=random-state'
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | state | String | No | Opaque value echoed back by OpenStreetMap and returned in the URL; the client should verify it on callback |
+| write_api | Boolean | No | Include the `write_api` scope so the resulting token can edit OpenStreetMap (used by the account-link endpoint) |
 
 #### Response
 
